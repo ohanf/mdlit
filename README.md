@@ -15,7 +15,8 @@ lit emit examples/basic.md --language python > generated.py
 `stdout` contains generated source only. Parse and graph diagnostics, plus warnings,
 go to `stderr`. Emission does not execute code or create files beside the Markdown
 source. Piping generated output to Python runs it with the caller's existing
-interpreter and environment.
+interpreter and environment. Use `--deny-warnings` on `check` or `emit` when warnings
+must fail CI; denied warnings never produce generated stdout.
 
 ## Local syntax
 
@@ -35,8 +36,10 @@ print(add(2, 3))
 
 Without `$[*]`, ordinary named blocks that no named block references are implicit
 output sections. A `$[*]` block is an explicit root and emits only its reachable
-closure. `$[name]` declares an include-once block, and `$name+` / `${name}+` append
-source-order extension pieces to a base declaration.
+closure, warning about named blocks outside that closure. `$[name]` declares an
+include-once block, and `$name+` / `${name}+` append source-order extension pieces to
+a base declaration. `check` validates all named blocks and references; `emit` applies
+include-once cardinality to its selected output closure.
 
 Unnamed fenced blocks remain documentation/example code and are never emitted.
 

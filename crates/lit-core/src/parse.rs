@@ -36,6 +36,7 @@ pub struct Reference {
 pub struct Block {
     pub language: String,
     pub raw_language: String,
+    /// Raw info string after the opening fence marker.
     pub info: String,
     pub id: Option<String>,
     pub role: BlockRole,
@@ -99,7 +100,7 @@ pub fn parse_document(path: impl Into<String>, source: &str) -> Result<Document,
                 pending = Some(PendingBlock {
                     start: range.start,
                     end: range.end,
-                    info: info.to_string(),
+                    info: raw_info_string(source, range.start, info.as_ref()),
                     body: String::new(),
                     body_source_start,
                     body_source_end: body_source_start,
@@ -439,6 +440,23 @@ fn line_bounds(body: &str, line_start: usize) -> (usize, usize, &str) {
     }
 }
 
+fn raw_info_string(source: &str, start: usize, fallback: &str) -> String {
+    let source_start = start.min(source.len());
+    let remainder = &source[source_start..];
+    let line_end = remainder.find('\n').unwrap_or(remainder.len());
+    let line = &remainder[..line_end];
+    let Some(fence_start) = line.find(['`', '~']) else {
+        return fallback.to_string();
+    };
+    let fence = line.as_bytes()[fence_start];
+    let fence_end = fence_start
+        + line.as_bytes()[fence_start..]
+            .iter()
+            .take_while(|byte| **byte == fence)
+            .count();
+    line[fence_end..].trim_end_matches('\r').to_string()
+}
+
 fn opening_body_offset(source: &str, start: usize) -> usize {
     source[start.min(source.len())..]
         .find('\n')
@@ -507,6 +525,30 @@ mod tests {
             "```python $main\nprint('@{not-a-reference}')\n@decorator\ntext @{also-not}\n```\n",
         );
         assert!(document.blocks[0].references.is_empty());
+    }
+
+    #[test]
+    fn handles_nested_containers_info_whitespace_and_unicode() {
+        let document = parse(
+            "> ````python $nested\n> value = \"π\"\n> ````\n\n```   PyTHON   $main\n@{nested}\n```\n",
+        );
+        assert_eq!(document.blocks.len(), 2);
+        assert_eq!(document.blocks[0].language, "python");
+        assert_eq!(document.blocks[0].body, "value = \"π\"\n");
+        assert_eq!(document.blocks[0].span.line, 1);
+        assert_eq!(document.blocks[0].span.column, 3);
+        assert_eq!(document.blocks[1].raw_language, "PyTHON");
+        assert_eq!(document.blocks[1].info, "   PyTHON   $main");
+        assert_eq!(document.blocks[1].references[0].span.line, 6);
+        assert_eq!(document.blocks[1].references[0].span.column, 1);
+    }
+
+    #[test]
+    fn handles_crlf_reference_locations() {
+        let source = "```python $main\r\n\r\n@{missing}\r\n```\r\n";
+        let document = parse_document("test.md", source).expect("valid parse");
+        assert_eq!(document.blocks[0].references[0].span.line, 3);
+        assert_eq!(document.blocks[0].references[0].span.column, 1);
     }
 
     #[test]

@@ -24,18 +24,18 @@ fn run(arguments: Vec<String>) -> Result<(), LitError> {
 
     match command {
         "check" => {
-            if arguments.len() != 2 {
-                return Err(usage_error("usage: lit check FILE"));
-            }
-            let path = &arguments[1];
-            let source = read_source(path)?;
-            let document = parse_document(path, &source)?;
+            let (path, deny_warnings) = parse_check_arguments(&arguments[1..])?;
+            let source = read_source(&path)?;
+            let document = parse_document(&path, &source)?;
             let report = validate_document(&document)?;
+            if deny_warnings && !report.warnings.is_empty() {
+                return Err(warnings_as_errors(&report.warnings));
+            }
             print_warnings(&report.warnings);
             Ok(())
         }
         "emit" => {
-            let (path, language) = parse_emit_arguments(&arguments[1..])?;
+            let (path, language, deny_warnings) = parse_emit_arguments(&arguments[1..])?;
             let source = read_source(&path)?;
             let document = parse_document(&path, &source)?;
             let language = canonical_language(&language);
@@ -49,6 +49,9 @@ fn run(arguments: Vec<String>) -> Result<(), LitError> {
                 )));
             }
             let resolution = emit_document(&document, &language)?;
+            if deny_warnings && !resolution.warnings.is_empty() {
+                return Err(warnings_as_errors(&resolution.warnings));
+            }
             print_warnings(&resolution.warnings);
             print!("{}", resolution.source);
             Ok(())
@@ -61,11 +64,29 @@ fn run(arguments: Vec<String>) -> Result<(), LitError> {
     }
 }
 
-fn parse_emit_arguments(arguments: &[String]) -> Result<(String, String), LitError> {
+fn parse_check_arguments(arguments: &[String]) -> Result<(String, bool), LitError> {
+    let Some(path) = arguments.first().cloned() else {
+        return Err(usage_error("usage: lit check FILE [--deny-warnings]"));
+    };
+    let mut deny_warnings = false;
+    for option in &arguments[1..] {
+        if option == "--deny-warnings" && !deny_warnings {
+            deny_warnings = true;
+        } else {
+            return Err(usage_error(&format!(
+                "unknown or repeated option `{option}`"
+            )));
+        }
+    }
+    Ok((path, deny_warnings))
+}
+
+fn parse_emit_arguments(arguments: &[String]) -> Result<(String, String, bool), LitError> {
     let Some(path) = arguments.first().cloned() else {
         return Err(usage_error("usage: lit emit FILE --language LANGUAGE"));
     };
     let mut language = None;
+    let mut deny_warnings = false;
     let mut index = 1;
     while index < arguments.len() {
         match arguments[index].as_str() {
@@ -76,6 +97,13 @@ fn parse_emit_arguments(arguments: &[String]) -> Result<(String, String), LitErr
                 language = Some(arguments[index + 1].clone());
                 index += 2;
             }
+            "--deny-warnings" => {
+                if deny_warnings {
+                    return Err(usage_error("--deny-warnings may be supplied only once"));
+                }
+                deny_warnings = true;
+                index += 1;
+            }
             option if option.starts_with('-') => {
                 return Err(usage_error(&format!("unknown option `{option}`")));
             }
@@ -85,7 +113,20 @@ fn parse_emit_arguments(arguments: &[String]) -> Result<(String, String), LitErr
     let Some(language) = language else {
         return Err(usage_error("emit requires --language LANGUAGE"));
     };
-    Ok((path, language))
+    Ok((path, language, deny_warnings))
+}
+
+fn warnings_as_errors(warnings: &[Diagnostic]) -> LitError {
+    let diagnostics = warnings
+        .iter()
+        .cloned()
+        .map(|mut warning| {
+            warning.severity = Severity::Error;
+            warning.message = format!("warning denied: {}", warning.message);
+            warning
+        })
+        .collect();
+    LitError::new(diagnostics)
 }
 
 fn read_source(path: &str) -> Result<String, LitError> {
@@ -113,5 +154,5 @@ fn usage_error(message: &str) -> LitError {
 }
 
 fn usage() -> &'static str {
-    "Usage:\n  lit check FILE\n  lit emit FILE --language LANGUAGE\n\nThe v1 CLI validates and emits Python source. Generated source is written to stdout."
+    "Usage:\n  lit check FILE [--deny-warnings]\n  lit emit FILE --language LANGUAGE [--deny-warnings]\n\nThe v1 CLI validates and emits Python source. Generated source is written to stdout."
 }

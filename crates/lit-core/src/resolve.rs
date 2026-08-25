@@ -219,14 +219,6 @@ impl<'a> Graph<'a> {
                 let block = &document.blocks[*physical_index];
                 for reference in &block.references {
                     let target = resolve_target(&index, &group.key.language, reference);
-                    if target.is_none() {
-                        diagnostics.push(reference_diagnostic(
-                            document,
-                            &index,
-                            &group.key.language,
-                            reference,
-                        ));
-                    }
                     edges[group_index].push(ReferenceEdge {
                         target,
                         reference: reference.clone(),
@@ -240,9 +232,6 @@ impl<'a> Graph<'a> {
             let mut references = Vec::new();
             for reference in &block.references {
                 let target = resolve_target(&index, language, reference);
-                if target.is_none() {
-                    diagnostics.push(reference_diagnostic(document, &index, language, reference));
-                }
                 references.push(ReferenceEdge {
                     target,
                     reference: reference.clone(),
@@ -261,6 +250,7 @@ impl<'a> Graph<'a> {
             topological_order: Vec::new(),
         };
 
+        diagnostics.extend(graph.missing_reference_diagnostics());
         diagnostics.extend(graph.find_cycles());
         let topological_order = graph.stable_topological_order();
         let mut graph = graph;
@@ -275,23 +265,60 @@ impl<'a> Graph<'a> {
 
     fn validate_all(&self) -> Result<ValidationReport, LitError> {
         let mut warnings = Vec::new();
-        let mut errors = Vec::new();
+        let mut errors = self.validate_once_references();
 
         for language in self.languages() {
             let plan = self.output_plan(&language, false)?;
             warnings.extend(plan.warnings);
-            if plan.entries.is_empty() {
+            if !errors.is_empty() {
                 continue;
             }
-            let mut state = ExpansionState::default();
+
+            let mut output_state = ExpansionState::default();
             for entry in plan.entries {
                 let result = match entry {
                     OutputEntry::Root(physical_index) => {
-                        self.expand_physical(physical_index, &mut state)
+                        self.expand_physical(physical_index, &mut output_state)
                     }
-                    OutputEntry::Block(group_index) => self.expand_group(group_index, &mut state),
+                    OutputEntry::Block(group_index) => {
+                        self.expand_group(group_index, &mut output_state)
+                    }
                 };
                 if let Err(error) = result {
+                    errors.extend(error.into_diagnostics());
+                    break;
+                }
+            }
+            if !errors.is_empty() {
+                continue;
+            }
+
+            // Check each logical block independently as well. This validates nested
+            // references in rooted blocks that are outside the selected output closure.
+            for (group_index, group) in self.blocks.iter().enumerate() {
+                if group.key.language != language {
+                    continue;
+                }
+                let mut state = ExpansionState::default();
+                if let Err(error) = self.expand_group(group_index, &mut state) {
+                    errors.extend(error.into_diagnostics());
+                    break;
+                }
+            }
+            if !errors.is_empty() {
+                continue;
+            }
+
+            let mut roots: Vec<_> = self
+                .roots
+                .iter()
+                .filter(|(root_language, _)| root_language.as_str() == language)
+                .map(|(_, physical_index)| *physical_index)
+                .collect();
+            roots.sort_by_key(|physical_index| self.document.blocks[*physical_index].order);
+            for physical_index in roots {
+                let mut state = ExpansionState::default();
+                if let Err(error) = self.expand_physical(physical_index, &mut state) {
                     errors.extend(error.into_diagnostics());
                     break;
                 }
@@ -460,6 +487,179 @@ impl<'a> Graph<'a> {
         }
     }
 
+    fn missing_reference_diagnostics(&self) -> Vec<Diagnostic> {
+        let mut diagnostics = Vec::new();
+        for (source, edges) in self.edges.iter().enumerate() {
+            for edge in edges {
+                if edge.target.is_some() {
+                    continue;
+                }
+                let mut chain = self.path_to_group(source);
+                chain.push(edge.reference.id.clone());
+                diagnostics.push(reference_diagnostic(
+                    self.document,
+                    &self.index,
+                    &self.blocks[source].key.language,
+                    &edge.reference,
+                    &chain,
+                ));
+            }
+        }
+
+        let mut roots: Vec<_> = self.roots.iter().collect();
+        roots.sort_by_key(|(_, physical_index)| self.document.blocks[**physical_index].order);
+        for (language, _) in roots {
+            let root_label = "$[*]".to_string();
+            for edge in self
+                .root_edges
+                .get(language)
+                .into_iter()
+                .flatten()
+                .filter(|edge| edge.target.is_none())
+            {
+                diagnostics.push(reference_diagnostic(
+                    self.document,
+                    &self.index,
+                    language,
+                    &edge.reference,
+                    &[root_label.clone(), edge.reference.id.clone()],
+                ));
+            }
+        }
+        diagnostics
+    }
+
+    fn path_to_group(&self, target: usize) -> Vec<String> {
+        let language = &self.blocks[target].key.language;
+        if self.roots.contains_key(language) {
+            let mut path = vec!["$[*]".to_string()];
+            let mut visited = HashSet::new();
+            if let Some(edges) = self.root_edges.get(language) {
+                for edge in edges {
+                    let Some(next) = edge.target else {
+                        continue;
+                    };
+                    if let Some(found) = self.find_group_path(next, target, &mut visited, &mut path)
+                    {
+                        return found;
+                    }
+                }
+            }
+        } else {
+            let mut incoming = vec![false; self.blocks.len()];
+            for edges in &self.edges {
+                for edge in edges {
+                    if let Some(next) = edge.target {
+                        incoming[next] = true;
+                    }
+                }
+            }
+            for (group_index, group) in self.blocks.iter().enumerate() {
+                if group.key.language != language.as_str()
+                    || group.role != BlockRole::Normal
+                    || incoming[group_index]
+                {
+                    continue;
+                }
+                let mut visited = HashSet::new();
+                let mut path = Vec::new();
+                if let Some(found) =
+                    self.find_group_path(group_index, target, &mut visited, &mut path)
+                {
+                    return found;
+                }
+            }
+        }
+        vec![self.blocks[target].key.id.clone()]
+    }
+
+    fn find_group_path(
+        &self,
+        current: usize,
+        target: usize,
+        visited: &mut HashSet<usize>,
+        path: &mut Vec<String>,
+    ) -> Option<Vec<String>> {
+        if !visited.insert(current) {
+            return None;
+        }
+        path.push(self.blocks[current].key.id.clone());
+        if current == target {
+            return Some(path.clone());
+        }
+        for edge in &self.edges[current] {
+            let Some(next) = edge.target else {
+                continue;
+            };
+            if let Some(found) = self.find_group_path(next, target, visited, path) {
+                return Some(found);
+            }
+        }
+        path.pop();
+        None
+    }
+
+    fn validate_once_references(&self) -> Vec<Diagnostic> {
+        let mut occurrences = Vec::new();
+        for edges in &self.edges {
+            for edge in edges {
+                if edge
+                    .target
+                    .is_some_and(|target| self.blocks[target].role.is_once())
+                {
+                    occurrences.push((edge.target.unwrap(), edge.reference.clone()));
+                }
+            }
+        }
+        for edges in self.root_edges.values() {
+            for edge in edges {
+                if edge
+                    .target
+                    .is_some_and(|target| self.blocks[target].role.is_once())
+                {
+                    occurrences.push((edge.target.unwrap(), edge.reference.clone()));
+                }
+            }
+        }
+        occurrences.sort_by_key(|(_, reference)| reference.span.start);
+
+        let mut first_references = HashMap::new();
+        let mut diagnostics = Vec::new();
+        for (target, reference) in occurrences {
+            if let Some(first_reference) = first_references.get(&target) {
+                diagnostics.push(self.once_multiple_use_diagnostic(
+                    target,
+                    &reference,
+                    first_reference,
+                ));
+            } else {
+                first_references.insert(target, reference);
+            }
+        }
+        diagnostics
+    }
+
+    fn once_multiple_use_diagnostic(
+        &self,
+        target: usize,
+        reference: &Reference,
+        first_reference: &Reference,
+    ) -> Diagnostic {
+        Diagnostic::error(
+            DiagnosticCode::OnceMultipleUse,
+            format!(
+                "include-once block `${}` is referenced more than once in one output",
+                self.blocks[target].key.id
+            ),
+            &self.document.path,
+            reference.span,
+        )
+        .with_related(
+            Location::new(self.document.path.clone(), first_reference.span),
+            "the first reachable reference is here",
+        )
+    }
+
     fn expand_group(
         &self,
         group_index: usize,
@@ -515,20 +715,9 @@ impl<'a> Graph<'a> {
 
             if self.blocks[target].role.is_once() {
                 if let Some(first_reference) = state.once_uses.get(&target) {
-                    let diagnostic = Diagnostic::error(
-                        DiagnosticCode::OnceMultipleUse,
-                        format!(
-                            "include-once block `${}` is referenced more than once in one output",
-                            self.blocks[target].key.id
-                        ),
-                        &self.document.path,
-                        reference.span,
-                    )
-                    .with_related(
-                        Location::new(self.document.path.clone(), first_reference.span),
-                        "the first reachable reference is here",
-                    );
-                    return Err(LitError::from_diagnostic(diagnostic));
+                    return Err(LitError::from_diagnostic(
+                        self.once_multiple_use_diagnostic(target, reference, first_reference),
+                    ));
                 }
                 state.once_uses.insert(target, reference.clone());
             }
@@ -601,6 +790,9 @@ impl<'a> Graph<'a> {
         colors[index] = 2;
     }
 
+    /// Return dependencies before users without changing recursive placement.
+    /// `edges[source]` points to blocks that source depends on, so indegree is
+    /// counted on the source node. Source order breaks ties among ready nodes.
     fn stable_topological_order(&self) -> Vec<usize> {
         let mut indegree = vec![0usize; self.blocks.len()];
         let mut dependents: Vec<Vec<usize>> = (0..self.blocks.len()).map(|_| Vec::new()).collect();
@@ -679,6 +871,7 @@ fn reference_diagnostic(
     index: &HashMap<Key, usize>,
     language: &str,
     reference: &Reference,
+    chain: &[String],
 ) -> Diagnostic {
     let has_other_language = index.keys().any(|key| key.id == reference.id);
     let (code, message) = if has_other_language {
@@ -698,6 +891,7 @@ fn reference_diagnostic(
             ),
         )
     };
+    let message = format!("{message} (reference chain: {})", chain.join(" -> "));
     Diagnostic::error(code, message, &document.path, reference.span)
 }
 
@@ -759,6 +953,31 @@ mod tests {
     }
 
     #[test]
+    fn keeps_source_order_for_independent_outputs_and_topologically_checks_dependencies() {
+        let document = parse_document(
+            "test.md",
+            "```python $main\n@{late}\n```\n\n```python $independent\nindependent = True\n```\n\n```python $late\nlate = True\n```\n",
+        )
+        .expect("valid parse");
+        let graph = Graph::build(&document).expect("valid graph");
+        let topological_ids: Vec<_> = graph
+            .topological_order
+            .iter()
+            .map(|index| graph.blocks[*index].key.id.as_str())
+            .collect();
+        assert!(
+            topological_ids.iter().position(|id| *id == "late")
+                < topological_ids.iter().position(|id| *id == "main")
+        );
+        assert_eq!(
+            emit_document(&document, "python")
+                .expect("valid resolution")
+                .source,
+            "late = True\nindependent = True\n"
+        );
+    }
+
+    #[test]
     fn rejects_missing_targets_duplicate_ids_and_cycles() {
         for source in [
             "```python $main\n@{missing}\n```\n",
@@ -790,6 +1009,82 @@ mod tests {
             "python",
         );
         assert_eq!(extension.source, "second\nfirst\n");
+    }
+
+    #[test]
+    fn expands_nested_once_macros_and_aggregates_once_extensions() {
+        let nested = emit(
+            "```python $[imports]\nimport math\n```\n\n```python $helper\n@{imports}\ndef value():\n    return math.sqrt(9)\n```\n\n```python $main\n@{helper}\nprint(value())\n```\n",
+            "python",
+        );
+        assert_eq!(
+            nested.source,
+            "import math\ndef value():\n    return math.sqrt(9)\nprint(value())\n"
+        );
+
+        let extension = emit(
+            "```python $[part]+\nsecond = True\n```\n\n```python $[part]\nfirst = True\n```\n\n```python $main\n@{part}\n```\n",
+            "python",
+        );
+        assert_eq!(extension.source, "second = True\nfirst = True\n");
+    }
+
+    #[test]
+    fn check_validates_once_references_outside_an_explicit_root() {
+        let document = parse_document(
+            "test.md",
+            "```python $[shared]\nshared = True\n```\n\n```python $outside\n@{shared}\n@{shared}\n```\n\n```python $[*]\nprint('root')\n```\n",
+        )
+        .expect("valid parse");
+        let error = validate_document(&document).unwrap_err();
+        assert_eq!(error.diagnostics()[0].code, DiagnosticCode::OnceMultipleUse);
+        assert!(emit_document(&document, "python").is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_extension_shapes() {
+        for source in [
+            "```python $part+\nvalue = 1\n```\n",
+            "```python $part\nfirst = True\n```\n\n```python $part\nsecond = True\n```\n",
+            "```python $part\nfirst = True\n```\n\n```python $[part]+\nsecond = True\n```\n",
+        ] {
+            let document = parse_document("test.md", source).expect("valid parse");
+            assert!(emit_document(&document, "python").is_err());
+        }
+    }
+
+    #[test]
+    fn supports_independent_language_roots() {
+        let document = parse_document(
+            "test.md",
+            "```python $[*]\nprint('python')\n```\n\n```rust $rust_main\nlet value = 1;\n```\n",
+        )
+        .expect("valid parse");
+        assert_eq!(
+            emit_document(&document, "python")
+                .expect("valid Python resolution")
+                .source,
+            "print('python')\n"
+        );
+        assert_eq!(
+            emit_document(&document, "rust")
+                .expect("valid Rust resolution")
+                .source,
+            "let value = 1;\n"
+        );
+    }
+
+    #[test]
+    fn reports_missing_reference_chains() {
+        let document = parse_document(
+            "test.md",
+            "```python $main\n@{helper}\n```\n\n```python $helper\n@{missing}\n```\n",
+        )
+        .expect("valid parse");
+        let error = emit_document(&document, "python").unwrap_err();
+        assert!(error.diagnostics()[0]
+            .message
+            .contains("reference chain: main -> helper -> missing"));
     }
 
     #[test]
