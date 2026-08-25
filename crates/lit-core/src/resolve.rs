@@ -1,0 +1,818 @@
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use crate::diagnostics::{Diagnostic, DiagnosticCode, LitError, Location, Span};
+use crate::parse::{canonical_language, Block, BlockRole, Document, Reference};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidationReport {
+    pub warnings: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolution {
+    pub source: String,
+    pub warnings: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Key {
+    language: String,
+    id: String,
+}
+
+#[derive(Debug, Clone)]
+struct LogicalBlock {
+    key: Key,
+    role: BlockRole,
+    pieces: Vec<usize>,
+    first_base: Option<usize>,
+    base_count: usize,
+    order: usize,
+}
+
+#[derive(Debug, Clone)]
+struct ReferenceEdge {
+    target: Option<usize>,
+    reference: Reference,
+}
+
+struct Graph<'a> {
+    document: &'a Document,
+    blocks: Vec<LogicalBlock>,
+    index: HashMap<Key, usize>,
+    roots: HashMap<String, usize>,
+    edges: Vec<Vec<ReferenceEdge>>,
+    root_edges: HashMap<String, Vec<ReferenceEdge>>,
+    topological_order: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum OutputEntry {
+    Root(usize),
+    Block(usize),
+}
+
+struct OutputPlan {
+    entries: Vec<OutputEntry>,
+    warnings: Vec<Diagnostic>,
+}
+
+#[derive(Default)]
+struct ExpansionState {
+    stack: Vec<usize>,
+    once_uses: HashMap<usize, Reference>,
+}
+
+/// Validate all named blocks and references in a parsed document.
+pub fn validate_document(document: &Document) -> Result<ValidationReport, LitError> {
+    let graph = Graph::build(document)?;
+    graph.validate_all()
+}
+
+/// Resolve one language into a complete source file.
+pub fn emit_document(document: &Document, language: &str) -> Result<Resolution, LitError> {
+    let graph = Graph::build(document)?;
+    graph.emit(&canonical_language(language))
+}
+
+impl<'a> Graph<'a> {
+    fn build(document: &'a Document) -> Result<Self, LitError> {
+        let mut diagnostics = Vec::new();
+        let mut blocks: Vec<LogicalBlock> = Vec::new();
+        let mut index: HashMap<Key, usize> = HashMap::new();
+        let mut roots: HashMap<String, usize> = HashMap::new();
+
+        for (physical_index, block) in document.blocks.iter().enumerate() {
+            match block.role {
+                BlockRole::Unnamed => {}
+                BlockRole::Root => {
+                    if let Some(previous) = roots.insert(block.language.clone(), physical_index) {
+                        let diagnostic = Diagnostic::error(
+                            DiagnosticCode::DuplicateRoot,
+                            format!(
+                                "language `{}` has more than one `$[*]` root",
+                                block.language
+                            ),
+                            &document.path,
+                            block.span,
+                        )
+                        .with_related(
+                            Location::new(document.path.clone(), document.blocks[previous].span),
+                            "the first root is here",
+                        );
+                        diagnostics.push(diagnostic);
+                    }
+                }
+                BlockRole::Normal | BlockRole::Once => {
+                    let Some(id) = block.id.as_deref() else {
+                        continue;
+                    };
+                    let key = Key {
+                        language: block.language.clone(),
+                        id: id.to_string(),
+                    };
+                    if let Some(group_index) = index.get(&key).copied() {
+                        let group_role = blocks[group_index].role;
+                        let group_base_count = blocks[group_index].base_count;
+                        let group_first_base = blocks[group_index].first_base;
+                        let group_first_piece = blocks[group_index].pieces[0];
+
+                        if block.extension {
+                            if group_role != block.role {
+                                diagnostics.push(role_conflict(
+                                    document,
+                                    block,
+                                    &blocks[group_index],
+                                ));
+                            }
+                            let group = &mut blocks[group_index];
+                            group.pieces.push(physical_index);
+                            group.order = group.order.min(block.order);
+                        } else if group_base_count != 0 {
+                            if group_role == block.role {
+                                diagnostics.push(
+                                    Diagnostic::error(
+                                        DiagnosticCode::DuplicateId,
+                                        format!(
+                                            "duplicate block ID `${}` for language `{}`",
+                                            id, block.language
+                                        ),
+                                        &document.path,
+                                        block.span,
+                                    )
+                                    .with_related(
+                                        Location::new(
+                                            document.path.clone(),
+                                            document.blocks
+                                                [group_first_base.unwrap_or(group_first_piece)]
+                                            .span,
+                                        ),
+                                        "the first base declaration is here",
+                                    ),
+                                );
+                            } else {
+                                diagnostics.push(role_conflict(
+                                    document,
+                                    block,
+                                    &blocks[group_index],
+                                ));
+                            }
+                            let group = &mut blocks[group_index];
+                            group.pieces.push(physical_index);
+                            group.order = group.order.min(block.order);
+                        } else {
+                            if group_role != block.role {
+                                diagnostics.push(role_conflict(
+                                    document,
+                                    block,
+                                    &blocks[group_index],
+                                ));
+                            }
+                            let group = &mut blocks[group_index];
+                            group.base_count = 1;
+                            group.first_base = Some(physical_index);
+                            group.pieces.push(physical_index);
+                            group.order = group.order.min(block.order);
+                        }
+                    } else {
+                        let group_index = blocks.len();
+                        index.insert(key.clone(), group_index);
+                        blocks.push(LogicalBlock {
+                            key,
+                            role: block.role,
+                            pieces: vec![physical_index],
+                            first_base: (!block.extension).then_some(physical_index),
+                            base_count: usize::from(!block.extension),
+                            order: block.order,
+                        });
+                    }
+                }
+            }
+        }
+
+        for group in &blocks {
+            if group.base_count == 0 {
+                let piece = group.pieces[0];
+                diagnostics.push(Diagnostic::error(
+                    DiagnosticCode::MissingExtensionBase,
+                    format!(
+                        "extension `${}+` has no matching base declaration",
+                        group.key.id
+                    ),
+                    &document.path,
+                    document.blocks[piece].span,
+                ));
+            }
+        }
+
+        for group in &mut blocks {
+            group
+                .pieces
+                .sort_by_key(|physical_index| document.blocks[*physical_index].order);
+        }
+
+        let mut edges: Vec<Vec<ReferenceEdge>> = (0..blocks.len()).map(|_| Vec::new()).collect();
+        let mut root_edges: HashMap<String, Vec<ReferenceEdge>> = HashMap::new();
+
+        for (group_index, group) in blocks.iter().enumerate() {
+            for physical_index in &group.pieces {
+                let block = &document.blocks[*physical_index];
+                for reference in &block.references {
+                    let target = resolve_target(&index, &group.key.language, reference);
+                    if target.is_none() {
+                        diagnostics.push(reference_diagnostic(
+                            document,
+                            &index,
+                            &group.key.language,
+                            reference,
+                        ));
+                    }
+                    edges[group_index].push(ReferenceEdge {
+                        target,
+                        reference: reference.clone(),
+                    });
+                }
+            }
+        }
+
+        for (language, physical_index) in &roots {
+            let block = &document.blocks[*physical_index];
+            let mut references = Vec::new();
+            for reference in &block.references {
+                let target = resolve_target(&index, language, reference);
+                if target.is_none() {
+                    diagnostics.push(reference_diagnostic(document, &index, language, reference));
+                }
+                references.push(ReferenceEdge {
+                    target,
+                    reference: reference.clone(),
+                });
+            }
+            root_edges.insert(language.clone(), references);
+        }
+
+        let graph = Self {
+            document,
+            blocks,
+            index,
+            roots,
+            edges,
+            root_edges,
+            topological_order: Vec::new(),
+        };
+
+        diagnostics.extend(graph.find_cycles());
+        let topological_order = graph.stable_topological_order();
+        let mut graph = graph;
+        graph.topological_order = topological_order;
+
+        if diagnostics.is_empty() {
+            Ok(graph)
+        } else {
+            Err(LitError::new(diagnostics))
+        }
+    }
+
+    fn validate_all(&self) -> Result<ValidationReport, LitError> {
+        let mut warnings = Vec::new();
+        let mut errors = Vec::new();
+
+        for language in self.languages() {
+            let plan = self.output_plan(&language, false)?;
+            warnings.extend(plan.warnings);
+            if plan.entries.is_empty() {
+                continue;
+            }
+            let mut state = ExpansionState::default();
+            for entry in plan.entries {
+                let result = match entry {
+                    OutputEntry::Root(physical_index) => {
+                        self.expand_physical(physical_index, &mut state)
+                    }
+                    OutputEntry::Block(group_index) => self.expand_group(group_index, &mut state),
+                };
+                if let Err(error) = result {
+                    errors.extend(error.into_diagnostics());
+                    break;
+                }
+            }
+        }
+
+        if errors.is_empty() {
+            Ok(ValidationReport { warnings })
+        } else {
+            Err(LitError::new(errors))
+        }
+    }
+
+    fn emit(&self, language: &str) -> Result<Resolution, LitError> {
+        let plan = self.output_plan(language, true)?;
+        let mut state = ExpansionState::default();
+        let mut source = String::new();
+
+        for entry in plan.entries {
+            let expanded = match entry {
+                OutputEntry::Root(physical_index) => {
+                    self.expand_physical(physical_index, &mut state)?
+                }
+                OutputEntry::Block(group_index) => self.expand_group(group_index, &mut state)?,
+            };
+            if !source.is_empty() && !source.ends_with('\n') && !expanded.is_empty() {
+                source.push('\n');
+            }
+            source.push_str(&expanded);
+        }
+
+        Ok(Resolution {
+            source,
+            warnings: plan.warnings,
+        })
+    }
+
+    fn languages(&self) -> BTreeSet<String> {
+        let mut languages = BTreeSet::new();
+        languages.extend(self.blocks.iter().map(|block| block.key.language.clone()));
+        languages.extend(self.roots.keys().cloned());
+        languages
+    }
+
+    fn output_plan(&self, language: &str, require_output: bool) -> Result<OutputPlan, LitError> {
+        if let Some(root) = self.roots.get(language).copied() {
+            let reachable = self.reachable_from_root(language);
+            let mut warnings = Vec::new();
+            for (group_index, group) in self.blocks.iter().enumerate() {
+                if group.key.language == language && !reachable.contains(&group_index) {
+                    warnings.push(Diagnostic::warning(
+                        DiagnosticCode::NoOutput,
+                        format!(
+                            "block `${}` is unreachable from the explicit `{}` root and will be skipped",
+                            group.key.id, language
+                        ),
+                        &self.document.path,
+                        self.group_span(group_index),
+                    ));
+                }
+            }
+            return Ok(OutputPlan {
+                entries: vec![OutputEntry::Root(root)],
+                warnings,
+            });
+        }
+
+        let mut incoming = vec![false; self.blocks.len()];
+        for (group_index, group) in self.blocks.iter().enumerate() {
+            if group.key.language != language {
+                continue;
+            }
+            for edge in &self.edges[group_index] {
+                if let Some(target) = edge.target {
+                    incoming[target] = true;
+                }
+            }
+        }
+
+        let mut entries: Vec<_> = self
+            .blocks
+            .iter()
+            .enumerate()
+            .filter(|(group_index, group)| {
+                group.key.language == language
+                    && group.role == BlockRole::Normal
+                    && !incoming[*group_index]
+            })
+            .map(|(group_index, _)| OutputEntry::Block(group_index))
+            .collect();
+        entries.sort_by_key(|entry| match entry {
+            OutputEntry::Block(group_index) => self.blocks[*group_index].order,
+            OutputEntry::Root(_) => 0,
+        });
+
+        let mut reachable = HashSet::new();
+        for entry in &entries {
+            if let OutputEntry::Block(group_index) = entry {
+                self.mark_reachable(*group_index, &mut reachable);
+            }
+        }
+        let mut warnings = Vec::new();
+        for (group_index, group) in self.blocks.iter().enumerate() {
+            if group.key.language == language
+                && group.role == BlockRole::Once
+                && !reachable.contains(&group_index)
+            {
+                warnings.push(Diagnostic::warning(
+                    DiagnosticCode::NoOutput,
+                    format!(
+                        "include-once block `${}` is unused and will be skipped",
+                        group.key.id
+                    ),
+                    &self.document.path,
+                    self.group_span(group_index),
+                ));
+            }
+        }
+
+        if require_output && entries.is_empty() {
+            let span = self
+                .blocks
+                .iter()
+                .enumerate()
+                .find(|(_, block)| block.key.language == language)
+                .map(|(group_index, _)| self.group_span(group_index))
+                .or_else(|| {
+                    self.document
+                        .blocks
+                        .iter()
+                        .find(|block| block.language == language)
+                        .map(|block| block.span)
+                })
+                .unwrap_or_else(|| Span::new(0, 0, 1, 1));
+            return Err(LitError::from_diagnostic(Diagnostic::error(
+                DiagnosticCode::NoOutput,
+                format!("no implicit output sections exist for language `{language}`"),
+                &self.document.path,
+                span,
+            )));
+        }
+
+        Ok(OutputPlan { entries, warnings })
+    }
+
+    fn reachable_from_root(&self, language: &str) -> HashSet<usize> {
+        let mut reachable = HashSet::new();
+        if let Some(edges) = self.root_edges.get(language) {
+            for edge in edges {
+                if let Some(target) = edge.target {
+                    self.mark_reachable(target, &mut reachable);
+                }
+            }
+        }
+        reachable
+    }
+
+    fn mark_reachable(&self, start: usize, reachable: &mut HashSet<usize>) {
+        if !reachable.insert(start) {
+            return;
+        }
+        for edge in &self.edges[start] {
+            if let Some(target) = edge.target {
+                self.mark_reachable(target, reachable);
+            }
+        }
+    }
+
+    fn expand_group(
+        &self,
+        group_index: usize,
+        state: &mut ExpansionState,
+    ) -> Result<String, LitError> {
+        if let Some(position) = state.stack.iter().position(|index| *index == group_index) {
+            let mut chain: Vec<String> = state.stack[position..]
+                .iter()
+                .map(|index| self.blocks[*index].key.id.clone())
+                .collect();
+            chain.push(self.blocks[group_index].key.id.clone());
+            return Err(LitError::from_diagnostic(Diagnostic::error(
+                DiagnosticCode::Cycle,
+                format!("reference cycle: {}", chain.join(" -> ")),
+                &self.document.path,
+                self.group_span(group_index),
+            )));
+        }
+
+        state.stack.push(group_index);
+        let mut output = String::new();
+        for physical_index in &self.blocks[group_index].pieces {
+            output.push_str(&self.expand_physical(*physical_index, state)?);
+        }
+        state.stack.pop();
+        Ok(output)
+    }
+
+    fn expand_physical(
+        &self,
+        physical_index: usize,
+        state: &mut ExpansionState,
+    ) -> Result<String, LitError> {
+        let block = &self.document.blocks[physical_index];
+        let mut output = String::new();
+        let mut cursor = 0;
+        for reference in &block.references {
+            output.push_str(&block.body[cursor..reference.line_start]);
+
+            let source_group_language = block.language.as_str();
+            let key = Key {
+                language: source_group_language.to_string(),
+                id: reference.id.clone(),
+            };
+            let Some(target) = self.index.get(&key).copied() else {
+                return Err(LitError::from_diagnostic(Diagnostic::error(
+                    DiagnosticCode::MissingReference,
+                    format!("reference `@{{{}}}` has no target", reference.id),
+                    &self.document.path,
+                    reference.span,
+                )));
+            };
+
+            if self.blocks[target].role.is_once() {
+                if let Some(first_reference) = state.once_uses.get(&target) {
+                    let diagnostic = Diagnostic::error(
+                        DiagnosticCode::OnceMultipleUse,
+                        format!(
+                            "include-once block `${}` is referenced more than once in one output",
+                            self.blocks[target].key.id
+                        ),
+                        &self.document.path,
+                        reference.span,
+                    )
+                    .with_related(
+                        Location::new(self.document.path.clone(), first_reference.span),
+                        "the first reachable reference is here",
+                    );
+                    return Err(LitError::from_diagnostic(diagnostic));
+                }
+                state.once_uses.insert(target, reference.clone());
+            }
+
+            let expanded = self.expand_group(target, state)?;
+            output.push_str(&indent_expanded(&expanded, &reference.indentation));
+            if !reference.line_ending.is_empty() && !expanded.ends_with('\n') {
+                output.push_str(&reference.line_ending);
+            }
+            cursor = reference.line_end + reference.line_ending.len();
+        }
+        output.push_str(&block.body[cursor..]);
+        Ok(output)
+    }
+
+    fn group_span(&self, group_index: usize) -> Span {
+        let group = &self.blocks[group_index];
+        let physical_index = group
+            .first_base
+            .or_else(|| group.pieces.first().copied())
+            .unwrap_or(0);
+        self.document.blocks[physical_index].span
+    }
+
+    fn find_cycles(&self) -> Vec<Diagnostic> {
+        let mut colors = vec![0u8; self.blocks.len()];
+        let mut stack = Vec::new();
+        let mut diagnostics = Vec::new();
+        for index in 0..self.blocks.len() {
+            if colors[index] == 0 {
+                self.visit_cycle(index, &mut colors, &mut stack, &mut diagnostics);
+            }
+        }
+        diagnostics
+    }
+
+    fn visit_cycle(
+        &self,
+        index: usize,
+        colors: &mut [u8],
+        stack: &mut Vec<usize>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        colors[index] = 1;
+        stack.push(index);
+        for edge in &self.edges[index] {
+            let Some(target) = edge.target else {
+                continue;
+            };
+            match colors[target] {
+                0 => self.visit_cycle(target, colors, stack, diagnostics),
+                1 => {
+                    let position = stack.iter().position(|item| *item == target).unwrap_or(0);
+                    let mut chain: Vec<String> = stack[position..]
+                        .iter()
+                        .map(|item| self.blocks[*item].key.id.clone())
+                        .collect();
+                    chain.push(self.blocks[target].key.id.clone());
+                    diagnostics.push(Diagnostic::error(
+                        DiagnosticCode::Cycle,
+                        format!("reference cycle: {}", chain.join(" -> ")),
+                        &self.document.path,
+                        edge.reference.span,
+                    ));
+                }
+                _ => {}
+            }
+        }
+        stack.pop();
+        colors[index] = 2;
+    }
+
+    fn stable_topological_order(&self) -> Vec<usize> {
+        let mut indegree = vec![0usize; self.blocks.len()];
+        let mut dependents: Vec<Vec<usize>> = (0..self.blocks.len()).map(|_| Vec::new()).collect();
+        let mut unique_edges = HashSet::new();
+        for (source, edges) in self.edges.iter().enumerate() {
+            for edge in edges {
+                let Some(target) = edge.target else {
+                    continue;
+                };
+                if unique_edges.insert((source, target)) {
+                    indegree[source] += 1;
+                    dependents[target].push(source);
+                }
+            }
+        }
+
+        let mut order = Vec::new();
+        let mut ready = Vec::new();
+        for (index, degree) in indegree.iter().enumerate() {
+            if *degree == 0 {
+                ready.push(index);
+            }
+        }
+        ready.sort_by_key(|index| (self.blocks[*index].order, *index));
+
+        while !ready.is_empty() {
+            let current = ready.remove(0);
+            order.push(current);
+            for dependent in &dependents[current] {
+                indegree[*dependent] -= 1;
+                if indegree[*dependent] == 0 {
+                    ready.push(*dependent);
+                }
+            }
+            ready.sort_by_key(|index| (self.blocks[*index].order, *index));
+        }
+        order
+    }
+}
+
+fn role_conflict(document: &Document, block: &Block, group: &LogicalBlock) -> Diagnostic {
+    let previous = group
+        .first_base
+        .or_else(|| group.pieces.first().copied())
+        .unwrap_or(0);
+    Diagnostic::error(
+        DiagnosticCode::RoleConflict,
+        format!(
+            "block `${}` changes role between normal and include-once declarations",
+            block.id.as_deref().unwrap_or("<unknown>")
+        ),
+        &document.path,
+        block.span,
+    )
+    .with_related(
+        Location::new(document.path.clone(), document.blocks[previous].span),
+        "the earlier declaration is here",
+    )
+}
+
+fn resolve_target(
+    index: &HashMap<Key, usize>,
+    language: &str,
+    reference: &Reference,
+) -> Option<usize> {
+    index
+        .get(&Key {
+            language: language.to_string(),
+            id: reference.id.clone(),
+        })
+        .copied()
+}
+
+fn reference_diagnostic(
+    document: &Document,
+    index: &HashMap<Key, usize>,
+    language: &str,
+    reference: &Reference,
+) -> Diagnostic {
+    let has_other_language = index.keys().any(|key| key.id == reference.id);
+    let (code, message) = if has_other_language {
+        (
+            DiagnosticCode::LanguageMismatch,
+            format!(
+                "reference `@{{{}}}` targets a block in a different language",
+                reference.id
+            ),
+        )
+    } else {
+        (
+            DiagnosticCode::MissingReference,
+            format!(
+                "reference `@{{{}}}` has no target in language `{language}`",
+                reference.id
+            ),
+        )
+    };
+    Diagnostic::error(code, message, &document.path, reference.span)
+}
+
+fn indent_expanded(expanded: &str, indentation: &str) -> String {
+    if expanded.is_empty() || indentation.is_empty() {
+        return expanded.to_string();
+    }
+
+    let mut output = String::with_capacity(expanded.len() + indentation.len());
+    for segment in expanded.split_inclusive('\n') {
+        let content = segment.strip_suffix('\n').unwrap_or(segment);
+        let content = content.strip_suffix('\r').unwrap_or(content);
+        if !content.is_empty() {
+            output.push_str(indentation);
+        }
+        output.push_str(segment);
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse::parse_document;
+
+    fn emit(source: &str, language: &str) -> Resolution {
+        let document = parse_document("test.md", source).expect("valid parse");
+        emit_document(&document, language).expect("valid resolution")
+    }
+
+    #[test]
+    fn expands_rootless_sections_at_reference_sites() {
+        let result = emit(
+            "```python $imports\nfrom operator import add\n```\n\n```python $main\n@{imports}\n\nprint(add(2, 3))\n```\n",
+            "python",
+        );
+        assert_eq!(
+            result.source,
+            "from operator import add\n\nprint(add(2, 3))\n"
+        );
+    }
+
+    #[test]
+    fn applies_reference_indentation_to_non_empty_lines() {
+        let result = emit(
+            "```python $body\nfirst\nsecond\n```\n\n```python $main\nif True:\n    @{body}\n```\n",
+            "python",
+        );
+        assert_eq!(result.source, "if True:\n    first\n    second\n");
+    }
+
+    #[test]
+    fn allows_late_dependencies_and_braced_ids() {
+        let result = emit(
+            "```python $main\n@{a block}\n```\n\n```python ${a block}\nvalue = 1\n```\n",
+            "python",
+        );
+        assert_eq!(result.source, "value = 1\n");
+    }
+
+    #[test]
+    fn rejects_missing_targets_duplicate_ids_and_cycles() {
+        for source in [
+            "```python $main\n@{missing}\n```\n",
+            "```python $same\na = 1\n```\n```python $same\na = 2\n```\n",
+            "```python $a\n@{b}\n```\n```python $b\n@{a}\n```\n",
+        ] {
+            let document = parse_document("test.md", source);
+            if let Ok(document) = document {
+                assert!(emit_document(&document, "python").is_err());
+            } else {
+                assert!(document.is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn supports_roots_extensions_and_once_macros() {
+        let result = emit(
+            "```python $[imports]\nfrom operator import add\n```\n\n```python $main\n@{imports}\nprint(add(1, 2))\n```\n\n```python $[*]\n@{main}\n```\n",
+            "python",
+        );
+        assert_eq!(
+            result.source,
+            "from operator import add\nprint(add(1, 2))\n"
+        );
+
+        let extension = emit(
+            "```python $part+\nsecond\n```\n\n```python $part\nfirst\n```\n",
+            "python",
+        );
+        assert_eq!(extension.source, "second\nfirst\n");
+    }
+
+    #[test]
+    fn rejects_repeated_once_references_with_both_locations() {
+        let document = parse_document(
+            "test.md",
+            "```python $[one]\nvalue = 1\n```\n\n```python $main\n@{one}\n@{one}\n```\n",
+        )
+        .expect("valid parse");
+        let error = emit_document(&document, "python").unwrap_err();
+        assert_eq!(error.diagnostics()[0].code, DiagnosticCode::OnceMultipleUse);
+        assert_eq!(error.diagnostics()[0].related.len(), 1);
+    }
+
+    #[test]
+    fn ignores_unreachable_rooted_blocks_with_a_warning() {
+        let document = parse_document(
+            "test.md",
+            "```python $unused\nvalue = 1\n```\n\n```python $[*]\nprint('ok')\n```\n",
+        )
+        .expect("valid parse");
+        let result = emit_document(&document, "python").expect("valid resolution");
+        assert_eq!(result.source, "print('ok')\n");
+        assert_eq!(result.warnings.len(), 1);
+    }
+}

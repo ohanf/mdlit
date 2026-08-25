@@ -1,0 +1,13 @@
+[package]
+name = "lit-cli"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Command-line interface for lit"
+
+[[bin]]
+name = "lit"
+path = "src/main.rs"
+
+[dependencies]
+lit-core = { path = "../lit-core" }

@@ -1,0 +1,9 @@
+[package]
+name = "lit-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Markdown block parsing and source materialization for lit"
+
+[dependencies]
+pulldown-cmark = "0.13"
