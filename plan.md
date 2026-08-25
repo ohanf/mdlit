@@ -15,6 +15,7 @@ Initial deliverables:
 - CommonMark/GFM-compatible fenced-code parsing.
 - Named code blocks and deterministic dependency references between them.
 - A Rust CLI that validates documents and emits complete source code to stdout.
+- A root `Justfile` for formatting, checking, testing, linting, and CI commands.
 - Python as the first output language; execution can use a pipe to the user's existing
   Python environment.
 - A stable core API that a future PyO3/pytest integration can reuse.
@@ -217,6 +218,7 @@ it does not generate or serialize documentation.
 Proposed workspace layout:
 
 ```text
+Justfile            Common format/check/test/lint/CI recipes
 crates/
   lit-core/       Markdown model, info strings, block graph, resolver, diagnostics
   lit-cli/        check/emit commands
@@ -368,7 +370,9 @@ parser code is written.
 ### Phase 1 — Markdown parser and intermediate representation
 
 - Initialize the Cargo workspace.
-- Select a CommonMark/GFM-capable parser; do not use a regex-only Markdown scanner.
+- Use `pulldown-cmark` (Rust module `pulldown_cmark`) as the Markdown front end.
+- Configure `Parser::new_ext` with the required CommonMark/GFM options and use
+  `into_offset_iter()` to retain source byte ranges.
 - Parse fenced blocks with backtick and tilde fences, source spans, language, info
   string, body, and document order.
 - Parse the language/ID convention and emit structured diagnostics.
@@ -480,8 +484,8 @@ Markdown/block model.
   how generated modules are named before plugin implementation.
 - **Source-map quality:** stdout pipes and generated files defer traceback mapping; keep
   source spans and add mappings only after the emission contract is stable.
-- **Markdown edge cases:** a regex parser will diverge from GitHub rendering; use a
-  real parser and fixture behavior that matters to the project.
+- **Markdown edge cases:** parser behavior can diverge from GitHub rendering; use
+  pulldown-cmark's event offsets and fixture behavior that matters to the project.
 - **Execution safety:** parsing Markdown is safe, running it is not. Require explicit
   commands and document inherited environment/process permissions.
 - **Premature genericity:** keep language-independent graph logic, but implement only
