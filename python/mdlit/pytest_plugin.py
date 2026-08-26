@@ -15,33 +15,33 @@ _DEFAULT_PATTERNS = ("test_*.md", "*_test.md")
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    group = parser.getgroup("lit")
+    group = parser.getgroup("mdlit")
     group.addoption(
-        "--lit-md",
+        "--mdlit",
         action="store_true",
-        dest="lit_md",
-        help="collect Markdown files matching lit_md_patterns",
+        dest="mdlit",
+        help="collect Markdown files matching mdlit_patterns",
     )
     parser.addini(
-        "lit_md",
+        "mdlit",
         type="bool",
         default=False,
         help="enable collection of configured Markdown test files",
     )
     parser.addini(
-        "lit_md_patterns",
+        "mdlit_patterns",
         type="args",
         default=list(_DEFAULT_PATTERNS),
-        help="shell-style filename patterns collected as lit Markdown tests",
+        help="shell-style filename patterns collected as mdlit Markdown tests",
     )
 
 
 def _collection_enabled(config: pytest.Config) -> bool:
-    return bool(config.getoption("lit_md", default=False) or config.getini("lit_md"))
+    return bool(config.getoption("mdlit", default=False) or config.getini("mdlit"))
 
 
 def _matches_pattern(path: Path, config: pytest.Config) -> bool:
-    patterns = config.getini("lit_md_patterns") or list(_DEFAULT_PATTERNS)
+    patterns = config.getini("mdlit_patterns") or list(_DEFAULT_PATTERNS)
     return any(fnmatch.fnmatch(path.name, pattern) for pattern in patterns)
 
 
@@ -59,7 +59,7 @@ def _emit_markdown(path: Path) -> str:
         from . import _native
     except ImportError as error:
         raise RuntimeError(
-            "lit native extension is unavailable; run `uv sync` or install pytest-lit"
+            "mdlit native extension is unavailable; run `uv sync` or install pytest-mdlit"
         ) from error
 
     return _native.emit(str(path), path.read_text(encoding="utf-8"), "python")
@@ -84,7 +84,7 @@ def _package_import_root(path: Path) -> Path:
 def _write_generated_module(
     config: pytest.Config, source_path: Path, source: str
 ) -> tuple[Path, str]:
-    cache_directory = Path(str(config.cache.mkdir("lit")))
+    cache_directory = Path(str(config.cache.mkdir("mdlit")))
     digest = hashlib.sha256(
         source_path.as_posix().encode("utf-8") + b"\0" + source.encode("utf-8")
     ).hexdigest()[:20]
@@ -95,7 +95,7 @@ def _write_generated_module(
     if package:
         module_name = ".".join([*package, source_path.stem])
     else:
-        module_name = f"_lit_generated_{digest}"
+        module_name = f"_mdlit_generated_{digest}"
     return generated_path, module_name
 
 

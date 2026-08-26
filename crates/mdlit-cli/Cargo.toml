@@ -1,0 +1,13 @@
+[package]
+name = "mdlit-cli"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Command-line interface for mdlit"
+
+[[bin]]
+name = "mdlit"
+path = "src/main.rs"
+
+[dependencies]
+mdlit-core = { path = "../mdlit-core" }

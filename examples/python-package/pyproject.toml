@@ -3,21 +3,21 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "lit-uv-example"
+name = "mdlit-uv-example"
 version = "0.1.0"
 description = "A small Python package tested from Markdown"
 requires-python = ">=3.9"
 dependencies = [
     "pytest>=8,<10",
-    "pytest-lit",
+    "pytest-mdlit",
 ]
 
 [tool.uv.sources]
 # Editable path sources keep the Python plugin live during development.
-pytest-lit = { path = "../..", editable = true }
+pytest-mdlit = { path = "../..", editable = true }
 
 [tool.pytest.ini_options]
-addopts = "--lit-md"
+addopts = "--mdlit"
 testpaths = ["tests"]
 
 [tool.setuptools.packages.find]

@@ -49,9 +49,9 @@ for `$[*]`, once macros, extensions, or pytest.
 - [x] Write down the first CLI contract:
 
   ```text
-  lit check FILE
-  lit emit FILE --language python
-  lit emit FILE --language python | python
+  mdlit check FILE
+  mdlit emit FILE --language python
+  mdlit emit FILE --language python | python
   ```
 
   Require `--language` initially, even though Python is the first backend.
@@ -61,8 +61,8 @@ for `$[*]`, once macros, extensions, or pytest.
 
 ### 2. Bootstrap the Rust workspace
 
-- [x] Create a Cargo workspace with `crates/lit-core` and `crates/lit-cli`.
-- [x] Make `lit-core` a library and `lit-cli` the binary package exposing the `lit`
+- [x] Create a Cargo workspace with `crates/mdlit-core` and `crates/mdlit-cli`.
+- [x] Make `mdlit-core` a library and `mdlit-cli` the binary package exposing the `mdlit`
   command.
 - [x] Add a root `Justfile` with at least `fmt`, `fmt-check`, `check`, `test`, `lint`,
   and `ci` recipes. Make `ci` run formatting checks, compilation, tests, and linting.
@@ -78,7 +78,7 @@ runs from a clean checkout.
 
 ### 3. Parse fenced Markdown blocks
 
-Implement the smallest useful front end in `lit-core` using pulldown-cmark's event
+Implement the smallest useful front end in `mdlit-core` using pulldown-cmark's event
 stream.
 
 - [x] Construct the parser with `Parser::new_ext` and the selected GitHub/CommonMark
@@ -156,7 +156,7 @@ emission.
 - [x] Add CLI tests for success, each invalid fixture, unreadable files, and invalid
   command arguments.
 
-**Done when:** `lit check examples/basic.md` succeeds and every invalid fixture returns
+**Done when:** `mdlit check examples/basic.md` succeeds and every invalid fixture returns
 non-zero with a useful location.
 
 ### 7. Implement `emit`
@@ -170,7 +170,7 @@ non-zero with a useful location.
 - [x] Add an integration test equivalent to:
 
   ```text
-  lit emit examples/basic.md --language python | python
+  mdlit emit examples/basic.md --language python | python
   ```
 
 **Done when:** the first vertical slice can validate, emit, pipe to Python, and save

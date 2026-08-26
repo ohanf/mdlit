@@ -1,4 +1,4 @@
-# Basic lit example
+# Basic mdlit example
 
 This paragraph is rendered normally by Markdown clients.
 

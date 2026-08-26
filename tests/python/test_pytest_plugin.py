@@ -37,7 +37,7 @@ def test_markdown_collection_is_opt_in_and_keeps_fixtures(pytester):
     without_plugin = pytester.runpytest("-q")
     without_plugin.assert_outcomes(passed=1)
 
-    with_plugin = pytester.runpytest("--lit-md", "-q")
+    with_plugin = pytester.runpytest("--mdlit", "-q")
     with_plugin.assert_outcomes(passed=2)
 
 
@@ -51,9 +51,9 @@ def test_graph_errors_fail_collection_with_markdown_location(pytester):
         """,
     )
 
-    result = pytester.runpytest("--lit-md", "-q")
+    result = pytester.runpytest("--mdlit", "-q")
     result.assert_outcomes(errors=1)
-    result.stdout.fnmatch_lines(["*LIT007*"])
+    result.stdout.fnmatch_lines(["*MDLIT007*"])
 
 
 def test_package_relative_imports_keep_normal_module_behavior(pytester):
@@ -74,7 +74,7 @@ def test_package_relative_imports_keep_normal_module_behavior(pytester):
         )
     )
 
-    result = pytester.runpytest("--lit-md", "-q", "sample_pkg")
+    result = pytester.runpytest("--mdlit", "-q", "sample_pkg")
     result.assert_outcomes(passed=1)
 
 
@@ -82,15 +82,15 @@ def test_configured_pattern_collects_multiple_markdown_modules(pytester):
     pytester.makeini(
         """
         [pytest]
-        lit_md = true
-        lit_md_patterns = *_lit.md
+        mdlit = true
+        mdlit_patterns = *_mdlit.md
         """
     )
     pytester.makefile(
         ".md",
-        first_lit="""
+        first_mdlit="""
         ```python $main
-        def test_first_lit():
+        def test_first_mdlit():
             assert True
         ```
         """,

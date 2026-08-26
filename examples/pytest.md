@@ -1,7 +1,7 @@
 # Pytest from Markdown
 
 This file remains ordinary Markdown on GitHub and in VS Code. The named blocks are
-materialized only by `lit`.
+materialized only by `mdlit`.
 
 ```python $helpers
 def add(left, right):

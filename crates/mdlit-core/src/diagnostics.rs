@@ -59,21 +59,21 @@ pub enum DiagnosticCode {
 impl DiagnosticCode {
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::MalformedDeclaration => "LIT001",
-            Self::MalformedReference => "LIT002",
-            Self::DuplicateId => "LIT003",
-            Self::DuplicateRoot => "LIT004",
-            Self::MissingExtensionBase => "LIT005",
-            Self::RoleConflict => "LIT006",
-            Self::MissingReference => "LIT007",
-            Self::LanguageMismatch => "LIT008",
-            Self::Cycle => "LIT009",
-            Self::NoOutput => "LIT010",
-            Self::OnceMultipleUse => "LIT011",
-            Self::UnsupportedLanguage => "LIT012",
-            Self::InvalidArguments => "LIT013",
-            Self::Io => "LIT014",
-            Self::Execution => "LIT015",
+            Self::MalformedDeclaration => "MDLIT001",
+            Self::MalformedReference => "MDLIT002",
+            Self::DuplicateId => "MDLIT003",
+            Self::DuplicateRoot => "MDLIT004",
+            Self::MissingExtensionBase => "MDLIT005",
+            Self::RoleConflict => "MDLIT006",
+            Self::MissingReference => "MDLIT007",
+            Self::LanguageMismatch => "MDLIT008",
+            Self::Cycle => "MDLIT009",
+            Self::NoOutput => "MDLIT010",
+            Self::OnceMultipleUse => "MDLIT011",
+            Self::UnsupportedLanguage => "MDLIT012",
+            Self::InvalidArguments => "MDLIT013",
+            Self::Io => "MDLIT014",
+            Self::Execution => "MDLIT015",
         }
     }
 }

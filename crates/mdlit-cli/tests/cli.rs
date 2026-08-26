@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 fn binary() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_lit"))
+    Command::new(env!("CARGO_BIN_EXE_mdlit"))
 }
 
 fn root_file(relative: &str) -> PathBuf {
@@ -25,7 +25,7 @@ fn check_succeeds_without_stdout_or_diagnostics() {
     let output = binary()
         .args(["check", root_file("examples/basic.md").to_str().unwrap()])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
 
     assert!(output.status.success());
     assert!(output.stdout.is_empty());
@@ -42,7 +42,7 @@ fn emit_matches_golden_source() {
             "python",
         ])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
 
     assert!(output.status.success());
     assert_eq!(
@@ -72,7 +72,7 @@ fn phase2_fixtures_have_stable_golden_output() {
                 "python",
             ])
             .output()
-            .expect("run lit");
+            .expect("run mdlit");
 
         assert!(output.status.success(), "{document}: {output:?}");
         if document == "root" {
@@ -80,7 +80,7 @@ fn phase2_fixtures_have_stable_golden_output() {
             assert_eq!(
                 stderr,
                 format!(
-                    "{}:1:1: warning[LIT010]: block `$unused` is unreachable from the explicit `python` root and will be skipped\n",
+                    "{}:1:1: warning[MDLIT010]: block `$unused` is unreachable from the explicit `python` root and will be skipped\n",
                     fixture_document("root.md").display()
                 )
             );
@@ -105,7 +105,7 @@ fn markdown_variants_and_language_selection_are_supported() {
             "py3",
         ])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
     assert!(variants.status.success());
     assert_eq!(variants.stdout, "value = \"π\"\n".as_bytes());
 
@@ -115,7 +115,7 @@ fn markdown_variants_and_language_selection_are_supported() {
             fixture_document("mixed-languages.md").to_str().unwrap(),
         ])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
     assert!(mixed.status.success());
     assert!(mixed.stdout.is_empty());
     assert!(mixed.stderr.is_empty());
@@ -128,7 +128,7 @@ fn markdown_variants_and_language_selection_are_supported() {
             "python",
         ])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
     assert!(mixed_roots.status.success());
     assert_eq!(mixed_roots.stdout, b"print('python')\n");
 }
@@ -155,7 +155,7 @@ fn invalid_phase2_documents_never_write_partial_source() {
                 "python",
             ])
             .output()
-            .expect("run lit");
+            .expect("run mdlit");
 
         if document == "once-root-outside" {
             assert!(output.status.success(), "{document}: {output:?}");
@@ -177,7 +177,7 @@ fn unused_once_warnings_are_deterministic() {
             "python",
         ])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
 
     assert!(output.status.success());
     assert_eq!(
@@ -187,7 +187,7 @@ fn unused_once_warnings_are_deterministic() {
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
         format!(
-            "{}:1:1: warning[LIT010]: include-once block `$unused` is unused and will be skipped\n",
+            "{}:1:1: warning[MDLIT010]: include-once block `$unused` is unused and will be skipped\n",
             fixture_document("once-unused.md").display()
         )
     );
@@ -204,7 +204,7 @@ fn warnings_can_be_denied_without_writing_source() {
             "--deny-warnings",
         ])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
 
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
@@ -217,7 +217,7 @@ fn warnings_can_be_denied_without_writing_source() {
             "--deny-warnings",
         ])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
     assert!(!check.status.success());
     assert!(check.stdout.is_empty());
     assert!(String::from_utf8_lossy(&check.stderr).contains("warning denied"));
@@ -226,9 +226,9 @@ fn warnings_can_be_denied_without_writing_source() {
 #[test]
 fn check_rejects_each_phase1_invalid_fixture() {
     for (document, code) in [
-        ("missing-reference", "LIT007"),
-        ("duplicate-id", "LIT003"),
-        ("cycle", "LIT009"),
+        ("missing-reference", "MDLIT007"),
+        ("duplicate-id", "MDLIT003"),
+        ("cycle", "MDLIT009"),
     ] {
         let output = binary()
             .args([
@@ -238,7 +238,7 @@ fn check_rejects_each_phase1_invalid_fixture() {
                     .unwrap(),
             ])
             .output()
-            .expect("run lit");
+            .expect("run mdlit");
         assert!(!output.status.success(), "{document}");
         assert!(output.stdout.is_empty(), "{document}");
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -260,23 +260,23 @@ fn invalid_documents_never_write_partial_source() {
             "python",
         ])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
 
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8(output.stderr).expect("UTF-8 diagnostics");
     assert!(stderr.contains("missing-reference.md:2:1"));
-    assert!(stderr.contains("LIT007"));
+    assert!(stderr.contains("MDLIT007"));
 }
 
 #[test]
 fn command_can_use_temporary_markdown_files() {
-    let path = std::env::temp_dir().join(format!("lit-cli-{}.md", std::process::id()));
+    let path = std::env::temp_dir().join(format!("mdlit-cli-{}.md", std::process::id()));
     std::fs::write(&path, "```python $main\nprint('ok')\n```\n").expect("write temporary fixture");
     let output = binary()
         .args(["check", path.to_str().unwrap()])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
     let _ = std::fs::remove_file(&path);
     assert!(output.status.success());
     assert!(output.stdout.is_empty());
@@ -293,7 +293,7 @@ fn emitted_source_can_be_piped_to_python() {
             "python",
         ])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
     assert!(output.status.success());
 
     let mut python = Command::new("python3")
@@ -323,7 +323,7 @@ fn pytest_example_matches_golden_source() {
             "python",
         ])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
     assert!(output.status.success());
     assert_eq!(
         output.stdout,
@@ -344,7 +344,7 @@ fn run_executes_generated_source_and_forwards_status() {
             root_file(".").to_str().unwrap(),
         ])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
     assert!(output.status.success());
     assert_eq!(output.stdout, b"5\n");
     assert!(output.stderr.is_empty());
@@ -357,7 +357,7 @@ fn run_executes_generated_source_and_forwards_status() {
             "python3",
         ])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
     assert_eq!(failure.status.code(), Some(7));
     assert!(failure.stdout.is_empty());
 
@@ -366,13 +366,13 @@ fn run_executes_generated_source_and_forwards_status() {
             "run",
             root_file("examples/basic.md").to_str().unwrap(),
             "--interpreter",
-            "lit-interpreter-does-not-exist",
+            "mdlit-interpreter-does-not-exist",
         ])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
     assert!(!missing_interpreter.status.success());
     assert!(missing_interpreter.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&missing_interpreter.stderr).contains("LIT015"));
+    assert!(String::from_utf8_lossy(&missing_interpreter.stderr).contains("MDLIT015"));
 }
 
 #[test]
@@ -383,15 +383,15 @@ fn check_reports_unreadable_files_and_invalid_arguments() {
             fixture_document("no-such-file.md").to_str().unwrap(),
         ])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
     assert!(!unreadable.status.success());
     assert!(unreadable.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&unreadable.stderr).contains("LIT014"));
+    assert!(String::from_utf8_lossy(&unreadable.stderr).contains("MDLIT014"));
 
-    let invalid = binary().args(["check"]).output().expect("run lit");
+    let invalid = binary().args(["check"]).output().expect("run mdlit");
     assert!(!invalid.status.success());
     assert!(invalid.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("LIT013"));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("MDLIT013"));
 }
 
 #[test]
@@ -399,7 +399,7 @@ fn language_is_required_and_non_python_is_rejected() {
     let missing = binary()
         .args(["emit", root_file("examples/basic.md").to_str().unwrap()])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
     assert!(!missing.status.success());
     assert!(missing.stdout.is_empty());
     assert!(String::from_utf8_lossy(&missing.stderr).contains("requires --language"));
@@ -412,8 +412,8 @@ fn language_is_required_and_non_python_is_rejected() {
             "rust",
         ])
         .output()
-        .expect("run lit");
+        .expect("run mdlit");
     assert!(!unsupported.status.success());
     assert!(unsupported.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&unsupported.stderr).contains("LIT012"));
+    assert!(String::from_utf8_lossy(&unsupported.stderr).contains("MDLIT012"));
 }

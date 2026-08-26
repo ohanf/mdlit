@@ -1,4 +1,4 @@
-# Tests for lit-example
+# Tests for mdlit-example
 
 The package is installed by uv while this Markdown file remains the test source.
 
@@ -13,7 +13,7 @@ def test_add():
 Of course, when testing a package, you need to import the methods that you will be testing
 
 ```python $imports
-from lit_example import add, div
+from mdlit_example import add, div
 ```
 
 We imported `div`, so we should also verify the division edge case

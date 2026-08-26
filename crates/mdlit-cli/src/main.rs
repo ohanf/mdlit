@@ -3,7 +3,7 @@ use std::fs;
 use std::io::Write;
 use std::process::{Command, ExitCode, Stdio};
 
-use lit_core::{
+use mdlit_core::{
     canonical_language, emit_document, parse_document, validate_document, Diagnostic,
     DiagnosticCode, LitError, Severity,
 };
@@ -71,7 +71,7 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, LitError> {
 
 fn parse_check_arguments(arguments: &[String]) -> Result<(String, bool), LitError> {
     let Some(path) = arguments.first().cloned() else {
-        return Err(usage_error("usage: lit check FILE [--deny-warnings]"));
+        return Err(usage_error("usage: mdlit check FILE [--deny-warnings]"));
     };
     let mut deny_warnings = false;
     for option in &arguments[1..] {
@@ -88,7 +88,7 @@ fn parse_check_arguments(arguments: &[String]) -> Result<(String, bool), LitErro
 
 fn parse_emit_arguments(arguments: &[String]) -> Result<(String, String, bool), LitError> {
     let Some(path) = arguments.first().cloned() else {
-        return Err(usage_error("usage: lit emit FILE --language LANGUAGE"));
+        return Err(usage_error("usage: mdlit emit FILE --language LANGUAGE"));
     };
     let mut language = None;
     let mut deny_warnings = false;
@@ -131,7 +131,7 @@ struct RunArguments {
 fn parse_run_arguments(arguments: &[String]) -> Result<RunArguments, LitError> {
     let Some(path) = arguments.first().cloned() else {
         return Err(usage_error(
-            "usage: lit run FILE [--language LANGUAGE] [--interpreter COMMAND] [--cwd DIRECTORY]",
+            "usage: mdlit run FILE [--language LANGUAGE] [--interpreter COMMAND] [--cwd DIRECTORY]",
         ));
     };
     let mut language = "python".to_string();
@@ -297,5 +297,5 @@ fn usage_error(message: &str) -> LitError {
 }
 
 fn usage() -> &'static str {
-    "Usage:\n  lit check FILE [--deny-warnings]\n  lit emit FILE --language LANGUAGE [--deny-warnings]\n  lit run FILE [--language LANGUAGE] [--interpreter COMMAND] [--cwd DIRECTORY]\n\nThe v1 CLI validates and emits Python source. Generated source is written to stdout; `run` pipes it to an interpreter (default: python3)."
+    "Usage:\n  mdlit check FILE [--deny-warnings]\n  mdlit emit FILE --language LANGUAGE [--deny-warnings]\n  mdlit run FILE [--language LANGUAGE] [--interpreter COMMAND] [--cwd DIRECTORY]\n\nThe v1 CLI validates and emits Python source. Generated source is written to stdout; `run` pipes it to an interpreter (default: python3)."
 }

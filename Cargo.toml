@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/lit-core",
-    "crates/lit-cli",
-    "crates/lit-python",
+    "crates/mdlit-core",
+    "crates/mdlit-cli",
+    "crates/mdlit-python",
 ]

@@ -145,7 +145,7 @@ wheels = [
 ]
 
 [[package]]
-name = "pytest-lit"
+name = "pytest-mdlit"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

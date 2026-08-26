@@ -1,9 +1,9 @@
 [package]
-name = "lit-core"
+name = "mdlit-core"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Markdown block parsing and source materialization for lit"
+description = "Markdown block parsing and source materialization for mdlit"
 
 [dependencies]
 pulldown-cmark = "0.13"

@@ -1,4 +1,4 @@
-use lit_core::{canonical_language, emit_document, parse_document, validate_document, LitError};
+use mdlit_core::{canonical_language, emit_document, parse_document, validate_document, LitError};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 

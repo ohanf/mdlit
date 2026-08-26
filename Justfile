@@ -18,7 +18,7 @@ python-test: python-sync
     uv run --locked pytest tests/python
 
 python-example-test:
-    cd examples/python-package && uv run --locked --reinstall-package pytest-lit pytest
+    cd examples/python-package && uv run --locked --reinstall-package pytest-mdlit pytest
 
 lint:
     cargo clippy --workspace --all-targets -- -D warnings

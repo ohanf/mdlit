@@ -1,6 +1,6 @@
-# lit
+# mdlit
 
-`lit` keeps Markdown as source for both documentation and executable code. Ordinary
+`mdlit` keeps Markdown as source for both documentation and executable code. Ordinary
 Markdown clients render the original file; named fenced blocks are materialized only
 when requested.
 
@@ -11,10 +11,10 @@ implementation work between them.
 ## Commands
 
 ```text
-lit check examples/basic.md
-lit emit examples/basic.md --language python | python
-lit emit examples/basic.md --language python > generated.py
-lit run examples/basic.md --interpreter python3 --cwd .
+mdlit check examples/basic.md
+mdlit emit examples/basic.md --language python | python
+mdlit emit examples/basic.md --language python > generated.py
+mdlit run examples/basic.md --interpreter python3 --cwd .
 ```
 
 `stdout` contains generated source only. Parse and graph diagnostics, plus warnings,
@@ -69,18 +69,18 @@ and inherits that process's environment and permissions. The default interpreter
 `--cwd`. Running Markdown can execute arbitrary code, just like running a Python file.
 
 The optional pytest package collects configured `test_*.md` and `*_test.md` files
-only when enabled with `--lit-md` or `lit_md = true`; ordinary pytest discovery
+only when enabled with `--mdlit` or `mdlit = true`; ordinary pytest discovery
 remains unchanged otherwise. For repository development, use uv:
 
 ```text
 uv sync --locked
 uv run --locked maturin develop --release
-uv run --locked pytest --lit-md
+uv run --locked pytest --mdlit
 ```
 
 A normal package installation with `pip install .` is also supported.
 
-Use `lit_md_patterns` in `pytest.ini` to choose different file names. The plugin
+Use `mdlit_patterns` in `pytest.ini` to choose different file names. The plugin
 writes generated modules under pytest's cache directory; runtime tracebacks therefore
 refer to generated Python files until source mapping is added.
 
@@ -95,15 +95,15 @@ uv run --locked pytest tests/python
 ```
 
 `maturin develop` places the native extension beside the editable Python package;
-run it again after cleaning ignored build artifacts. `crates/lit-python` contains the
-Rust/PyO3 extension; `python/lit` contains the thin
+run it again after cleaning ignored build artifacts. `crates/mdlit-python` contains the
+Rust/PyO3 extension; `python/mdlit` contains the thin
 pure-Python pytest package. They are separate layers, not duplicate packages. A
 complete package using the plugin through a local uv path reference is in
 [`examples/python-package`](examples/python-package):
 
 ```text
 cd examples/python-package
-uv run --locked --reinstall-package pytest-lit pytest
+uv run --locked --reinstall-package pytest-mdlit pytest
 ```
 
 Test files are grouped by purpose: `tests/fixtures/documents` contains Markdown

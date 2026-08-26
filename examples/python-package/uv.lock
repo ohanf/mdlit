@@ -52,19 +52,19 @@ wheels = [
 ]
 
 [[package]]
-name = "lit-uv-example"
+name = "mdlit-uv-example"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "pytest", version = "8.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
     { name = "pytest", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
-    { name = "pytest-lit" },
+    { name = "pytest-mdlit" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "pytest", specifier = ">=8,<10" },
-    { name = "pytest-lit", editable = "../../" },
+    { name = "pytest-mdlit", editable = "../../" },
 ]
 
 [[package]]
@@ -137,7 +137,7 @@ wheels = [
 ]
 
 [[package]]
-name = "pytest-lit"
+name = "pytest-mdlit"
 version = "0.1.0"
 source = { editable = "../../" }
 dependencies = [

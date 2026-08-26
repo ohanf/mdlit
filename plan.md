@@ -256,12 +256,12 @@ Output destination is determined after all streams are planned:
 Examples:
 
 ```text
-lit check docs/example.md
-lit emit docs/example.md | python
-lit emit docs/example.md -o
-lit emit docs/example.md -o generated       # generated.py for a Python document
-lit emit docs/mixed.md                     # error: multiple output languages
-lit emit docs/mixed.md -o generated        # generated.py and generated.lua
+mdlit check docs/example.md
+mdlit emit docs/example.md | python
+mdlit emit docs/example.md -o
+mdlit emit docs/example.md -o generated       # generated.py for a Python document
+mdlit emit docs/mixed.md                     # error: multiple output languages
+mdlit emit docs/mixed.md -o generated        # generated.py and generated.lua
 ```
 
 A convenient file-only invocation may be an alias for Python emission, so
@@ -323,11 +323,11 @@ Proposed workspace layout:
 ```text
 Justfile            Common format/check/test/lint/CI recipes
 crates/
-  lit-core/       Markdown model, info strings, block graph, resolver, diagnostics
-  lit-cli/        check/emit commands
-  lit-python/     PyO3 module exposing the stable core operations
+  mdlit-core/     Markdown model, info strings, block graph, resolver, diagnostics
+  mdlit-cli/      check/emit commands
+  mdlit-python/   PyO3 module exposing the stable core operations
 python/
-  lit/            Thin Python pytest hook layer using the PyO3 module
+  mdlit/          Thin Python pytest hook layer using the PyO3 module
 examples/         Small Markdown documents exercising the contract
 tests/            parser, resolver, CLI, and integration fixtures
 ```
@@ -421,14 +421,14 @@ Markdown rendering, and v1 does not promise traceback-to-Markdown mapping.
 Examples:
 
 ```text
-lit emit docs/example.md | python
-lit emit docs/example.md -o
-lit emit docs/example.md -o generated
-lit emit docs/mixed.md                     # error: multiple output languages
-lit emit docs/mixed.md -o generated        # generated.py and generated.lua
+mdlit emit docs/example.md | python
+mdlit emit docs/example.md -o
+mdlit emit docs/example.md -o generated
+mdlit emit docs/mixed.md                     # error: multiple output languages
+mdlit emit docs/mixed.md -o generated        # generated.py and generated.lua
 ```
 
-A Python-first shorthand may make `lit docs/example.md` equivalent to `emit` for a
+A Python-first shorthand may make `mdlit docs/example.md` equivalent to `emit` for a
 single-language document. Do not add project-wide discovery, dependency installation,
 caching, or watch mode to this first CLI slice.
 
@@ -596,7 +596,7 @@ or writing output after a failed validation.
   documents, and unsupported backends.
 
 **Exit condition:** a clean checkout can emit the documented Python example and run it
-with `lit ... | python` without a language flag or selecting a root.
+with `mdlit ... | python` without a language flag or selecting a root.
 
 ### Phase 4 — Documentation and workflow validation
 
