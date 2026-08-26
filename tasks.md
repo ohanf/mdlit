@@ -31,7 +31,7 @@ for `$[*]`, once macros, extensions, or pytest.
   - a block declared as `$main` that references it with `@{imports}`;
   - an unreferenced block that should be the implicit output section.
 - [x] Add an expected generated-source fixture, for example
-  `tests/fixtures/basic.py`, showing dependency expansion and output order.
+  `tests/fixtures/expected/basic.py`, showing dependency expansion and output order.
 - [x] Add invalid fixtures for a missing reference, a duplicate plain ID, and a
   reference cycle.
 - [x] Write down the first CLI contract:
@@ -240,25 +240,25 @@ These tasks should remain small until the local emitter is proven.
 
 ### 14. Document the Python workflow
 
-- [ ] Add examples showing normal pytest functions, helper macros, roots, and extensions.
-- [ ] Document that GitHub/VS Code display source Markdown and do not expand `@{...}`.
-- [ ] Document the security boundary: emitting is not execution; piping to Python runs
+- [x] Add examples showing normal pytest functions, helper macros, roots, and extensions.
+- [x] Document that GitHub/VS Code display source Markdown and do not expand `@{...}`.
+- [x] Document the security boundary: emitting is not execution; piping to Python runs
   arbitrary generated code in the caller's environment.
 
 ### 15. Add an optional Python `run` convenience command
 
-- [ ] Wrap `emit` with an explicitly selected interpreter and working directory.
-- [ ] Forward process status and streams; add timeout/debug-file behavior only if needed.
-- [ ] Leave traceback-to-Markdown mapping as a later feature.
+- [x] Wrap `emit` with an explicitly selected interpreter and working directory.
+- [x] Forward process status and streams; add timeout/debug-file behavior only if needed.
+- [x] Leave traceback-to-Markdown mapping as a later feature.
 
 ### 16. Build the pytest integration
 
-- [ ] Define opt-in `.md` collection patterns.
-- [ ] Generate one ordinary Python module per Markdown test file from its root or
+- [x] Define opt-in `.md` collection patterns.
+- [x] Generate one ordinary Python module per Markdown test file from its root or
   implicit output sections.
-- [ ] Preserve normal pytest discovery, fixtures, and module behavior.
-- [ ] Start with generated-file runtime locations; add Markdown mapping later.
-- [ ] Add PyO3 bindings only around the stable core API and package the thin Python
+- [x] Preserve normal pytest discovery, fixtures, and module behavior.
+- [x] Start with generated-file runtime locations; add Markdown mapping later.
+- [x] Add PyO3 bindings only around the stable core API and package the thin Python
   pytest shim separately.
 
 **Phase 3 exit condition:** a clean environment can install the package and run a

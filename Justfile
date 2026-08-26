@@ -10,7 +10,17 @@ check:
 test:
     cargo test --workspace
 
+python-sync:
+    uv sync --locked
+    uv run --locked maturin develop --release
+
+python-test: python-sync
+    uv run --locked pytest tests/python
+
+python-example-test:
+    cd examples/python-package && uv run --locked --reinstall-package pytest-lit pytest
+
 lint:
     cargo clippy --workspace --all-targets -- -D warnings
 
-ci: fmt-check check test lint
+ci: fmt-check check test python-test python-example-test lint

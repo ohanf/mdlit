@@ -1,0 +1,14 @@
+[package]
+name = "lit-python"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Python bindings for lit-core"
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+lit-core = { path = "../lit-core" }
+pyo3 = { version = "0.29.2", features = ["extension-module"] }

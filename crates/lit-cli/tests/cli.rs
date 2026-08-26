@@ -12,6 +12,14 @@ fn root_file(relative: &str) -> PathBuf {
         .join(relative)
 }
 
+fn fixture_document(name: &str) -> PathBuf {
+    root_file(&format!("tests/fixtures/documents/{name}"))
+}
+
+fn fixture_expected(name: &str) -> PathBuf {
+    root_file(&format!("tests/fixtures/expected/{name}"))
+}
+
 #[test]
 fn check_succeeds_without_stdout_or_diagnostics() {
     let output = binary()
@@ -39,7 +47,7 @@ fn emit_matches_golden_source() {
     assert!(output.status.success());
     assert_eq!(
         output.stdout,
-        std::fs::read(root_file("tests/fixtures/basic.py")).expect("read fixture")
+        std::fs::read(fixture_expected("basic.py")).expect("read fixture")
     );
     assert!(output.stderr.is_empty());
 }
@@ -57,7 +65,7 @@ fn phase2_fixtures_have_stable_golden_output() {
         let output = binary()
             .args([
                 "emit",
-                root_file(&format!("tests/fixtures/{document}.md"))
+                fixture_document(&format!("{document}.md"))
                     .to_str()
                     .unwrap(),
                 "--language",
@@ -73,7 +81,7 @@ fn phase2_fixtures_have_stable_golden_output() {
                 stderr,
                 format!(
                     "{}:1:1: warning[LIT010]: block `$unused` is unreachable from the explicit `python` root and will be skipped\n",
-                    root_file("tests/fixtures/root.md").display()
+                    fixture_document("root.md").display()
                 )
             );
         } else {
@@ -81,7 +89,7 @@ fn phase2_fixtures_have_stable_golden_output() {
         }
         assert_eq!(
             output.stdout,
-            std::fs::read(root_file(&format!("tests/fixtures/{expected}"))).expect("read fixture"),
+            std::fs::read(fixture_expected(expected)).expect("read fixture"),
             "{document}"
         );
     }
@@ -92,9 +100,7 @@ fn markdown_variants_and_language_selection_are_supported() {
     let variants = binary()
         .args([
             "emit",
-            root_file("tests/fixtures/markdown-variants.md")
-                .to_str()
-                .unwrap(),
+            fixture_document("markdown-variants.md").to_str().unwrap(),
             "--language",
             "py3",
         ])
@@ -106,9 +112,7 @@ fn markdown_variants_and_language_selection_are_supported() {
     let mixed = binary()
         .args([
             "check",
-            root_file("tests/fixtures/mixed-languages.md")
-                .to_str()
-                .unwrap(),
+            fixture_document("mixed-languages.md").to_str().unwrap(),
         ])
         .output()
         .expect("run lit");
@@ -119,7 +123,7 @@ fn markdown_variants_and_language_selection_are_supported() {
     let mixed_roots = binary()
         .args([
             "emit",
-            root_file("tests/fixtures/mixed-roots.md").to_str().unwrap(),
+            fixture_document("mixed-roots.md").to_str().unwrap(),
             "--language",
             "python",
         ])
@@ -144,7 +148,7 @@ fn invalid_phase2_documents_never_write_partial_source() {
         let output = binary()
             .args([
                 "emit",
-                root_file(&format!("tests/fixtures/{document}.md"))
+                fixture_document(&format!("{document}.md"))
                     .to_str()
                     .unwrap(),
                 "--language",
@@ -168,7 +172,7 @@ fn unused_once_warnings_are_deterministic() {
     let output = binary()
         .args([
             "emit",
-            root_file("tests/fixtures/once-unused.md").to_str().unwrap(),
+            fixture_document("once-unused.md").to_str().unwrap(),
             "--language",
             "python",
         ])
@@ -178,13 +182,13 @@ fn unused_once_warnings_are_deterministic() {
     assert!(output.status.success());
     assert_eq!(
         output.stdout,
-        std::fs::read(root_file("tests/fixtures/once-unused.py")).expect("read fixture")
+        std::fs::read(fixture_expected("once-unused.py")).expect("read fixture")
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
         format!(
             "{}:1:1: warning[LIT010]: include-once block `$unused` is unused and will be skipped\n",
-            root_file("tests/fixtures/once-unused.md").display()
+            fixture_document("once-unused.md").display()
         )
     );
 }
@@ -194,7 +198,7 @@ fn warnings_can_be_denied_without_writing_source() {
     let output = binary()
         .args([
             "emit",
-            root_file("tests/fixtures/root.md").to_str().unwrap(),
+            fixture_document("root.md").to_str().unwrap(),
             "--language",
             "python",
             "--deny-warnings",
@@ -209,7 +213,7 @@ fn warnings_can_be_denied_without_writing_source() {
     let check = binary()
         .args([
             "check",
-            root_file("tests/fixtures/root.md").to_str().unwrap(),
+            fixture_document("root.md").to_str().unwrap(),
             "--deny-warnings",
         ])
         .output()
@@ -229,7 +233,7 @@ fn check_rejects_each_phase1_invalid_fixture() {
         let output = binary()
             .args([
                 "check",
-                root_file(&format!("tests/fixtures/{document}.md"))
+                fixture_document(&format!("{document}.md"))
                     .to_str()
                     .unwrap(),
             ])
@@ -251,9 +255,7 @@ fn invalid_documents_never_write_partial_source() {
     let output = binary()
         .args([
             "emit",
-            root_file("tests/fixtures/missing-reference.md")
-                .to_str()
-                .unwrap(),
+            fixture_document("missing-reference.md").to_str().unwrap(),
             "--language",
             "python",
         ])
@@ -312,13 +314,73 @@ fn emitted_source_can_be_piped_to_python() {
 }
 
 #[test]
+fn pytest_example_matches_golden_source() {
+    let output = binary()
+        .args([
+            "emit",
+            root_file("examples/pytest.md").to_str().unwrap(),
+            "--language",
+            "python",
+        ])
+        .output()
+        .expect("run lit");
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        std::fs::read(fixture_expected("pytest.py")).expect("read fixture")
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn run_executes_generated_source_and_forwards_status() {
+    let output = binary()
+        .args([
+            "run",
+            root_file("examples/basic.md").to_str().unwrap(),
+            "--interpreter",
+            "python3",
+            "--cwd",
+            root_file(".").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run lit");
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"5\n");
+    assert!(output.stderr.is_empty());
+
+    let failure = binary()
+        .args([
+            "run",
+            fixture_document("run-failure.md").to_str().unwrap(),
+            "--interpreter",
+            "python3",
+        ])
+        .output()
+        .expect("run lit");
+    assert_eq!(failure.status.code(), Some(7));
+    assert!(failure.stdout.is_empty());
+
+    let missing_interpreter = binary()
+        .args([
+            "run",
+            root_file("examples/basic.md").to_str().unwrap(),
+            "--interpreter",
+            "lit-interpreter-does-not-exist",
+        ])
+        .output()
+        .expect("run lit");
+    assert!(!missing_interpreter.status.success());
+    assert!(missing_interpreter.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&missing_interpreter.stderr).contains("LIT015"));
+}
+
+#[test]
 fn check_reports_unreadable_files_and_invalid_arguments() {
     let unreadable = binary()
         .args([
             "check",
-            root_file("tests/fixtures/no-such-file.md")
-                .to_str()
-                .unwrap(),
+            fixture_document("no-such-file.md").to_str().unwrap(),
         ])
         .output()
         .expect("run lit");

@@ -53,6 +53,7 @@ pub enum DiagnosticCode {
     UnsupportedLanguage,
     InvalidArguments,
     Io,
+    Execution,
 }
 
 impl DiagnosticCode {
@@ -72,6 +73,7 @@ impl DiagnosticCode {
             Self::UnsupportedLanguage => "LIT012",
             Self::InvalidArguments => "LIT013",
             Self::Io => "LIT014",
+            Self::Execution => "LIT015",
         }
     }
 }

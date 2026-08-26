@@ -222,8 +222,9 @@ Justfile            Common format/check/test/lint/CI recipes
 crates/
   lit-core/       Markdown model, info strings, block graph, resolver, diagnostics
   lit-cli/        check/emit commands
-bindings/python/  PyO3 module exposing the stable core operations
-pytest-lit/       Thin Python pytest hook layer using the PyO3 module
+  lit-python/     PyO3 module exposing the stable core operations
+python/
+  lit/            Thin Python pytest hook layer using the PyO3 module
 examples/         Small Markdown documents exercising the contract
 tests/            parser, resolver, CLI, and integration fixtures
 ```
