@@ -15,8 +15,20 @@ shorter and should be split again after the core emitter is working.
   end-to-end command.
 - Keep common repository operations in the root `Justfile`; do not make contributors
   memorize long Cargo command lines.
-- Do not start PyO3, pytest, cross-file references, or Rust/Cargo integration until
-  the local Python `check`/`emit` loop is stable.
+- Historical ordering rule: do not start cross-file references or Rust/Cargo integration
+  until the local Python `check`/`emit` loop is stable. The original local Python and
+  pytest milestones are now complete; new work must update both `README.md` (current
+  behavior) and `plan.md`/this file (future work) when contracts change.
+
+## Current baseline
+
+The original local resolver, Python CLI, `run` convenience command, PyO3 module, and
+opt-in pytest integration through Phase 3 are implemented. `README.md` is authoritative
+for that current interface, including explicit `--language` selection. `run` is a
+legacy compatibility command slated for removal when the language-neutral output
+contract lands. The inferred multi-language output, inline-TOML metadata, fallback
+suffixes, diagnostic-span switch, and inspection artifacts in `plan.md` are planned
+changes until their tasks are marked complete.
 
 ## Phase 1 — Basic check/emit vertical slice
 
@@ -245,7 +257,7 @@ These tasks should remain small until the local emitter is proven.
 - [x] Document the security boundary: emitting is not execution; piping to Python runs
   arbitrary generated code in the caller's environment.
 
-### 15. Add an optional Python `run` convenience command
+### 15. (Historical) Add an optional Python `run` convenience command
 
 - [x] Wrap `emit` with an explicitly selected interpreter and working directory.
 - [x] Forward process status and streams; add timeout/debug-file behavior only if needed.
@@ -264,31 +276,108 @@ These tasks should remain small until the local emitter is proven.
 **Phase 3 exit condition:** a clean environment can install the package and run a
 Markdown pytest module using normal pytest conventions.
 
-## Phase 4 — Future language and project integration
+## Phase 4 — Current-state documentation and next contract
 
-Keep these tasks intentionally high-level. Split them after Python exposes real shared
-requirements.
+This phase bridges the usable Python baseline to the next plan revision. Keep
+`README.md` current-only, keep design decisions in `plan.md`, and mark each contract
+change here only after tests and CLI behavior agree.
 
-### 17. Cross-file references
+### 17. Make documentation ownership explicit
+
+- [x] State in `README.md` that it documents the current checkout.
+- [ ] Audit README examples against the shipped CLI and supported compact syntax.
+- [ ] Keep future inferred-output, TOML-metadata, and inspection features out of the
+  current-state guide until implemented.
+- [ ] Add links from README to the relevant plan/tasks sections without duplicating the
+  roadmap.
+
+### 18. Remove the legacy `run` command
+
+- [ ] Deprecate the current command and document `emit` plus an external pipe as the
+  execution workflow.
+- [ ] Remove `run` parsing, interpreter/cwd execution logic, tests, and user-facing
+  help once inferred output is available.
+- [ ] Keep execution in language-specific integrations or caller-controlled processes,
+  not in the language-neutral core CLI.
+
+### 19. Add extended inline-TOML metadata
+
+- [ ] Add valid/invalid fixtures for required string `id`, `append`, `once`, and `sep`.
+- [ ] Parse standard TOML string escapes and reject unknown fields, invalid types,
+  malformed tables, empty IDs, invalid separators, and role conflicts.
+- [ ] Preserve compact `$id`, `$[id]`, and `+` shorthand as equivalent simple forms.
+- [ ] Apply each extension separator between aggregated pieces before reference
+  expansion, with exact-output tests.
+
+### 20. Infer output streams and destinations
+
+- [ ] Remove `--language` from `check`/`emit`; infer languages from named/root blocks.
+- [ ] Implement one-language stdout, optional `-o` basename, Markdown-stem defaults,
+  and one suffixed file per language for multi-language documents.
+- [ ] Make multiple languages without `-o` fail before stdout; stage multi-file writes
+  to avoid partial results.
+- [ ] Warn for unknown language backends/suffixes but still emit the stream using a safe
+  suffix derived from its language tag; disambiguate collisions deterministically and
+  test path safety.
+- [ ] Implement and fixture the language-neutral aggregate root.
+
+### 21. Make diagnostics configurable
+
+- [ ] Render default clippy-like ASCII excerpts with primary and related spans.
+- [ ] Add boolean `diagnostic_spans` configuration and CLI `--no-diagnostic-spans`; the
+  concise mode must retain codes, messages, paths, line/column locations, and notes.
+- [ ] Snapshot representative parse, graph, warning, output-planning, and CLI failures
+  in both verbosity modes.
+
+### 22. Add optional inspection artifacts
+
+- [ ] Choose source-native visible-ID conventions or document the standard-GFM limit.
+- [ ] Add opt-in index/TOC output listing IDs, languages, roles, locations, and source
+  links without rewriting Markdown.
+- [ ] Add opt-in Mermaid and DOT graph output with stable node IDs and reachability.
+
+**Phase 4 exit condition:** the README describes only shipped behavior, while the
+new metadata, inferred-output, diagnostics, and inspection contracts are fixture-backed
+and reflected accurately in `plan.md`.
+
+## Phase 5 — Future cross-file, backend, and project integration
+
+Keep these tasks intentionally high-level. Split them after the inferred-output and
+Python workflows expose real shared requirements.
+
+### 23. Cross-file references
 
 - [ ] Specify and fixture `#{file-name}@{foreign-id}`.
 - [ ] Define relative-path resolution, quoting, path safety, language matching, cache
   scope, and cross-file cycle diagnostics.
 - [ ] Extend the dependency graph across documents without changing local syntax.
 
-### 18. Rust backend
+### 24. Add backend consumers when justified
 
-- [ ] Emit Rust source using the established macro, root, extension, and ordering model.
-- [ ] Add `rustfmt`/`cargo check` validation fixtures.
-- [ ] Resolve any Rust-specific indentation or source-location issues from real examples.
+- [ ] Add another materialization or execution consumer only when a real workflow
+  requires it; do not make a specific language backend a product prerequisite.
+- [ ] Validate that consumer's native syntax/tooling without changing the core graph
+  or reference model.
+- [ ] Resolve consumer-specific source-location issues in the integration layer.
 
-### 19. Cargo integration
+### 25. Native build-system integration
 
-- [ ] Provide a `build.rs`/`OUT_DIR` integration that watches Markdown inputs.
-- [ ] Generate ordinary Rust modules or test code without checked-in generated files.
-- [ ] Add `cargo test` end-to-end coverage before considering a Cargo subcommand.
+- [ ] Provide a native build-system adapter (for this repository, likely `build.rs` and
+  `OUT_DIR`) that watches Markdown inputs.
+- [ ] Generate consumer source without checked-in generated files.
+- [ ] Add end-to-end build tests and rerun behavior before considering a project-specific
+  subcommand.
 
-### 20. Hardening and release work
+### 26. Dogfood the native build path
+
+- [ ] Move the Rust source for the PyO3 Python bindings into Markdown blocks as the
+  first concrete consumer, if the native build path remains Cargo-based.
+- [ ] Generate those bindings through the stable materializer and native build
+  integration, while keeping core/bootstrap sources outside the generated path.
+- [ ] Run package and pytest tests against the dogfooded bindings and retain useful
+  Markdown source locations.
+
+### 27. Hardening and release work
 
 - [ ] Add performance measurements for large documents and deeply recursive graphs.
 - [ ] Add fuzz/property tests for declaration and reference parsing where useful.
@@ -296,12 +385,12 @@ requirements.
 - [ ] Add generated-source debugging and, only when justified, source-map traceback
   translation.
 
-## Definition of done for the first usable release
+## Definition of done for the current usable baseline
 
-- [ ] `check` validates a Markdown document without executing code.
-- [ ] `emit --language python` produces a complete source file on `stdout`.
-- [ ] Recursive references, optional roots, single-use macros, and extensions have
+- [x] `check` validates a Markdown document without executing code.
+- [x] `emit FILE --language python` produces a complete source file on `stdout`.
+- [x] Recursive references, optional roots, single-use macros, and extensions have
   deterministic tested behavior.
-- [ ] Parse and graph failures identify Markdown locations.
-- [ ] GitHub/VS Code can display the original Markdown without preprocessing.
-- [ ] No generated documentation or implicit repository artifacts are required.
+- [x] Parse and graph failures identify Markdown locations.
+- [x] GitHub/VS Code can display the original Markdown without preprocessing.
+- [x] No generated documentation or implicit repository artifacts are required.

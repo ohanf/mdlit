@@ -4,6 +4,10 @@
 Markdown clients render the original file; named fenced blocks are materialized only
 when requested.
 
+This README documents behavior available in the current checkout. Forward-looking
+syntax and workflow changes belong in [`plan.md`](plan.md); [`tasks.md`](tasks.md) tracks
+implementation work between them.
+
 ## Commands
 
 ```text
@@ -18,6 +22,10 @@ go to `stderr`. Emission does not execute code or create files beside the Markdo
 source. Piping generated output to Python runs it with the caller's existing
 interpreter and environment. Use `--deny-warnings` on `check` or `emit` when warnings
 must fail CI; denied warnings never produce generated stdout.
+
+`run` is retained in this checkout for compatibility, but is a legacy command slated
+for removal. The language-neutral workflow is `emit` followed by a caller-controlled
+pipe or integration-specific runner.
 
 ## Local syntax
 
