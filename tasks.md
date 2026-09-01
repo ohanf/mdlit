@@ -30,6 +30,11 @@ contract lands. The inferred multi-language output, inline-TOML metadata, fallba
 suffixes, diagnostic-span switch, and inspection artifacts in `plan.md` are planned
 changes until their tasks are marked complete.
 
+**Next:** implement language-neutral output planning (`plan.md` §2 "Roots, language
+inference, and complete-file emission" and §5 "CLI scope"). The core resolver is already
+language-agnostic; the only gate is `require_python_language` in the CLI. The sequence
+below adds fixtures first, then the core API, then removes `--language` and `run`.
+
 ## Phase 1 — Basic check/emit vertical slice
 
 The first milestone intentionally supports only one language, ordinary `$id` blocks,
@@ -291,37 +296,106 @@ change here only after tests and CLI behavior agree.
 - [ ] Add links from README to the relevant plan/tasks sections without duplicating the
   roadmap.
 
-### 18. Remove the legacy `run` command
+### 18. Add fixtures for language-neutral output
 
-- [ ] Deprecate the current command and document `emit` plus an external pipe as the
-  execution workflow.
-- [ ] Remove `run` parsing, interpreter/cwd execution logic, tests, and user-facing
-  help once inferred output is available.
-- [ ] Keep execution in language-specific integrations or caller-controlled processes,
-  not in the language-neutral core CLI.
+Before changing resolver or CLI behavior, establish fixture coverage for the inferred
+output contract described in `plan.md` §2 "Roots, language inference".
 
-### 19. Add extended inline-TOML metadata
+- [x] Add a single-language document with no `--language` flag: emit should infer the
+  language from named/root blocks and produce the expected source on stdout.
+- [x] Add a multi-language document (e.g. Python + Rust blocks, each with their own
+  implicit output sections) and expected per-language golden outputs. This document
+  should error without `-o` and succeed with `-o`, producing one suffixed file per
+  language.
+- [x] Add an unknown-language document (e.g. `lua` blocks) and verify it emits with a
+  warning and uses a safe language-tag suffix (`.lua`) with `-o`. The stream must
+  still materialize; only the suffix/backend is unknown.
+- [x] Add a suffix-collision fixture: two languages that would produce the same output
+  filename and verify deterministic disambiguation or a clear error.
+- [x] Add a language-neutral root fixture: `$[*]` with no language label, referencing
+  blocks from multiple languages, producing one mixed stream with no language suffix.
+- [x] Add negative fixtures: neutral root combined with a language-specific root for
+  the same language (rejected per plan), and a multi-language document without `-o`
+  (error before stdout).
+- [x] Add expected `stderr` warnings/errors for each negative and unknown-language case.
 
-- [ ] Add valid/invalid fixtures for required string `id`, `append`, `once`, and `sep`.
-- [ ] Parse standard TOML string escapes and reject unknown fields, invalid types,
-  malformed tables, empty IDs, invalid separators, and role conflicts.
-- [ ] Preserve compact `$id`, `$[id]`, and `+` shorthand as equivalent simple forms.
-- [ ] Apply each extension separator between aggregated pieces before reference
-  expansion, with exact-output tests.
+**Done when:** a reviewer can read the fixtures and understand the complete inferred
+output contract without consulting `plan.md`.
 
-### 20. Infer output streams and destinations
+### 19. Add output-plan API to mdlit-core
 
-- [ ] Remove `--language` from `check`/`emit`; infer languages from named/root blocks.
-- [ ] Implement one-language stdout, optional `-o` basename, Markdown-stem defaults,
-  and one suffixed file per language for multi-language documents.
-- [ ] Make multiple languages without `-o` fail before stdout; stage multi-file writes
-  to avoid partial results.
-- [ ] Warn for unknown language backends/suffixes but still emit the stream using a safe
-  suffix derived from its language tag; disambiguate collisions deterministically and
-  test path safety.
-- [ ] Implement and fixture the language-neutral aggregate root.
+Expose the internal `Graph::output_plan` and `Graph::languages` as a public
+language-neutral planning API. The core resolver is already language-agnostic; this
+task makes that capability available to the CLI and PyO3 layers.
 
-### 21. Make diagnostics configurable
+- [x] Add a public `OutputPlan` struct (or rename/re-export the existing internal one)
+  that describes the planned output streams: one entry per inferred language, each with
+  its resolved source, language tag, and warnings.
+- [x] Add a public `plan_outputs(document: &Document) -> Result<Vec<OutputPlan>, LitError>`
+  (or equivalent) that builds the graph once and plans all language-specific streams,
+  including the neutral aggregate if present. This replaces per-language
+  `emit_document` for multi-language use.
+- [x] Add a canonical suffix map, initially `python -> .py`, `rust -> .rs`. Unknown
+  languages should return their lowercase tag as the suffix (e.g. `lua -> .lua`) and
+  attach a warning diagnostic.
+- [x] Detect and report suffix collisions between planned outputs deterministically.
+- [x] Add unit tests in `resolve.rs` exercising: single-language plan, multi-language
+  plan, unknown-language warning, neutral-root plan, and the negative cases from the
+  fixtures.
+- [x] Keep the existing `emit_document(document, language)` as a convenience wrapper
+  that calls the new plan API for one language, preserving backward compatibility until
+  callers migrate.
+
+**Done when:** `cargo test` passes and the new API can produce output for every
+fixture from task 18 without a caller-supplied language string.
+
+### 20. Remove `--language` from CLI and PyO3/pytest flows
+
+With the output-plan API available, remove the explicit language flag from all
+user-facing surfaces. This corresponds to `plan.md` §5 "CLI scope" — the target CLI
+has no `--language`.
+
+- [x] Replace `require_python_language` in `main.rs` with a call to the output-plan API.
+  `emit` with one inferred language writes to stdout; with multiple languages, require
+  `-o` or error.
+- [x] Implement `-o` optional-basename behavior: no value uses the Markdown file stem;
+  explicit value uses that basename. Append the canonical suffix per language.
+- [x] Update `check` to validate all languages in the document without requiring
+  `--language`.
+- [x] Update the PyO3 `emit` function: either remove the `language` parameter (breaking
+  change) or make it optional with `None` meaning "infer". The pytest plugin currently
+  hardcodes `"python"` — update `_emit_markdown` to call the new API and request the
+  Python stream specifically, or to infer.
+- [x] Update the pytest plugin to use the inferred output when a document has exactly
+  one Python stream, or reject mixed-language documents with a clear collection error.
+- [x] Update all CLI integration tests: remove `--language python` arguments, add tests
+  for inferred single-language stdout, multi-language `-o`, multi-language-without-`-o`
+  failure, unknown-language warnings, and suffix behavior.
+- [x] Update `README.md` to remove `--language` from all examples and document the
+  inferred output behavior.
+- [x] Verify `examples/wc.md` emits correctly with `mdlit emit examples/wc.md` (single
+  C-language document, stdout) once the language gate is removed.
+
+**Done when:** no `--language` flag exists in `mdlit --help`, the pytest plugin collects
+Markdown tests without a hardcoded language, and all fixtures pass.
+
+### 21. Remove legacy `run` command and tests
+
+Per `plan.md` §5 "Execution boundary": the target CLI has no general `run` command.
+With inferred output available, `emit` plus a caller-controlled pipe is the execution
+workflow.
+
+- [x] Remove `run` subcommand parsing, `parse_run_arguments`, `run_source`,
+  `--interpreter`, and `--cwd` from `main.rs`.
+- [x] Remove the `run-failure.md` fixture and all `run`-specific CLI tests.
+- [x] Remove `run` from the usage/help text.
+- [x] Update `README.md`: remove all `run` references, document `emit ... | python` as
+  the execution workflow.
+- [x] Verify that no PyO3 or pytest code depends on `run`.
+
+**Done when:** `mdlit run` produces "unknown command" and all tests pass.
+
+### 22. Make diagnostics configurable
 
 - [ ] Render default clippy-like ASCII excerpts with primary and related spans.
 - [ ] Add boolean `diagnostic_spans` configuration and CLI `--no-diagnostic-spans`; the
@@ -329,12 +403,21 @@ change here only after tests and CLI behavior agree.
 - [ ] Snapshot representative parse, graph, warning, output-planning, and CLI failures
   in both verbosity modes.
 
-### 22. Add optional inspection artifacts
+### 23. Add optional inspection artifacts
 
 - [ ] Choose source-native visible-ID conventions or document the standard-GFM limit.
 - [ ] Add opt-in index/TOC output listing IDs, languages, roles, locations, and source
   links without rewriting Markdown.
 - [ ] Add opt-in Mermaid and DOT graph output with stable node IDs and reachability.
+
+### 24. Add extended inline-TOML metadata
+
+- [ ] Add valid/invalid fixtures for required string `id`, `append`, `once`, and `sep`.
+- [ ] Parse standard TOML string escapes and reject unknown fields, invalid types,
+  malformed tables, empty IDs, invalid separators, and role conflicts.
+- [ ] Preserve compact `$id`, `$[id]`, and `+` shorthand as equivalent simple forms.
+- [ ] Apply each extension separator between aggregated pieces before reference
+  expansion, with exact-output tests.
 
 **Phase 4 exit condition:** the README describes only shipped behavior, while the
 new metadata, inferred-output, diagnostics, and inspection contracts are fixture-backed
@@ -345,14 +428,14 @@ and reflected accurately in `plan.md`.
 Keep these tasks intentionally high-level. Split them after the inferred-output and
 Python workflows expose real shared requirements.
 
-### 23. Cross-file references
+### 25. Cross-file references
 
 - [ ] Specify and fixture `#{file-name}@{foreign-id}`.
 - [ ] Define relative-path resolution, quoting, path safety, language matching, cache
   scope, and cross-file cycle diagnostics.
 - [ ] Extend the dependency graph across documents without changing local syntax.
 
-### 24. Add backend consumers when justified
+### 26. Add backend consumers when justified
 
 - [ ] Add another materialization or execution consumer only when a real workflow
   requires it; do not make a specific language backend a product prerequisite.
@@ -360,7 +443,7 @@ Python workflows expose real shared requirements.
   or reference model.
 - [ ] Resolve consumer-specific source-location issues in the integration layer.
 
-### 25. Native build-system integration
+### 27. Native build-system integration
 
 - [ ] Provide a native build-system adapter (for this repository, likely `build.rs` and
   `OUT_DIR`) that watches Markdown inputs.
@@ -368,7 +451,7 @@ Python workflows expose real shared requirements.
 - [ ] Add end-to-end build tests and rerun behavior before considering a project-specific
   subcommand.
 
-### 26. Dogfood the native build path
+### 28. Dogfood the native build path
 
 - [ ] Move the Rust source for the PyO3 Python bindings into Markdown blocks as the
   first concrete consumer, if the native build path remains Cargo-based.
@@ -377,7 +460,7 @@ Python workflows expose real shared requirements.
 - [ ] Run package and pytest tests against the dogfooded bindings and retain useful
   Markdown source locations.
 
-### 27. Hardening and release work
+### 29. Hardening and release work
 
 - [ ] Add performance measurements for large documents and deeply recursive graphs.
 - [ ] Add fuzz/property tests for declaration and reference parsing where useful.

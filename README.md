@@ -12,20 +12,19 @@ implementation work between them.
 
 ```text
 mdlit check examples/basic.md
-mdlit emit examples/basic.md --language python | python
-mdlit emit examples/basic.md --language python > generated.py
-mdlit run examples/basic.md --interpreter python3 --cwd .
+mdlit emit examples/basic.md | python
+mdlit emit examples/basic.md > generated.py
+mdlit emit examples/basic.md -o
+mdlit emit examples/basic.md -o generated
 ```
 
-`stdout` contains generated source only. Parse and graph diagnostics, plus warnings,
-go to `stderr`. Emission does not execute code or create files beside the Markdown
-source. Piping generated output to Python runs it with the caller's existing
-interpreter and environment. Use `--deny-warnings` on `check` or `emit` when warnings
-must fail CI; denied warnings never produce generated stdout.
-
-`run` is retained in this checkout for compatibility, but is a legacy command slated
-for removal. The language-neutral workflow is `emit` followed by a caller-controlled
-pipe or integration-specific runner.
+`stdout` contains generated source only for single-language documents. Parse and graph
+diagnostics, plus warnings, go to `stderr`. With multiple languages, `-o` writes one
+file per language using canonical suffixes (e.g. `.py`, `.rs`). Emission does not
+execute code or create files beside the Markdown source unless `-o` is specified.
+Piping generated output to Python runs it with the caller's existing interpreter and
+environment. Use `--deny-warnings` on `check` or `emit` when warnings must fail CI;
+denied warnings never produce generated stdout.
 
 ## Local syntax
 
@@ -52,8 +51,8 @@ include-once cardinality to its selected output closure.
 
 Unnamed fenced blocks remain documentation/example code and are never emitted.
 
-The initial CLI backend is Python. The core parser and resolver retain source spans
-and support language-specific graphs so later backends can reuse the same API.
+The core parser and resolver retain source spans and support language-neutral graphs
+and multiple language outputs.
 
 ## Python workflow and security
 
@@ -62,11 +61,9 @@ macros, an explicit `$[*]` root, and an extension piece. GitHub and VS Code disp
 that file as normal Markdown; they do not expand `@{...}` references or execute its
 fenced blocks.
 
-`check` and `emit` never execute generated code. `run` is the explicit execution
-boundary: it materializes the selected source, pipes it to the chosen interpreter,
-and inherits that process's environment and permissions. The default interpreter is
-`python3`; select another command with `--interpreter` and its working directory with
-`--cwd`. Running Markdown can execute arbitrary code, just like running a Python file.
+`check` and `emit` never execute generated code. Piping generated code to an interpreter
+is the explicit execution boundary: it inherits that process's environment and
+permissions. Running Markdown can execute arbitrary code, just like running a Python file.
 
 The optional pytest package collects configured `test_*.md` and `*_test.md` files
 only when enabled with `--mdlit` or `mdlit = true`; ordinary pytest discovery
@@ -109,3 +106,20 @@ uv run --locked --reinstall-package pytest-mdlit pytest
 Test files are grouped by purpose: `tests/fixtures/documents` contains Markdown
 inputs, `tests/fixtures/expected` contains generated-source goldens, and
 `tests/python` contains installed-package pytest integration tests.
+
+## Comparison with other literate programming tools
+
+The classic `wc` program from Knuth's *Literate Programming* has been adapted from
+its [`noweb` source](examples/external-sources/wc.nw) into
+[`examples/external-converted/wc.md`](examples/external-converted/wc.md). The table below shows how `noweb` constructs map
+to `mdlit` syntax:
+
+| noweb | mdlit | Notes |
+|---|---|---|
+| `<<*>>=` | `` ```c $[*] `` | Explicit root |
+| `<<Name>>=` (first) | `` ```c $Name `` or `` ```c ${Name} `` | Base declaration; braces needed for names with spaces |
+| `<<Name>>=` (subsequent) | `$Name+` / `${Name}+` | Append extension piece |
+| `<<Name>>` in code | `@{Name}` | Reference expansion |
+| `[[ident]]` | `` `ident` `` | Inline code in prose |
+| `\section`, `\subsection` | `##` headings | LaTeX → Markdown structure |
+| `{\tt text}`, `{\em text}` | `` `text` ``, `*text*` | LaTeX → Markdown inline formatting |

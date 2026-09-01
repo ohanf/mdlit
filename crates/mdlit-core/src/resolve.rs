@@ -14,6 +14,19 @@ pub struct Resolution {
     pub warnings: Vec<Diagnostic>,
 }
 
+/// One resolved output stream for a single language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageOutput {
+    /// Canonical language tag (e.g. "python", "rust", "c").
+    pub language: String,
+    /// Canonical file extension including the dot (e.g. ".py", ".rs").
+    pub suffix: String,
+    /// The resolved, expanded source.
+    pub source: String,
+    /// Warnings produced during resolution.
+    pub warnings: Vec<Diagnostic>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Key {
     language: String,
@@ -73,6 +86,36 @@ pub fn validate_document(document: &Document) -> Result<ValidationReport, LitErr
 pub fn emit_document(document: &Document, language: &str) -> Result<Resolution, LitError> {
     let graph = Graph::build(document)?;
     graph.emit(&canonical_language(language))
+}
+
+/// Plan and resolve all language-specific output streams from a parsed document.
+/// Returns one `LanguageOutput` per language present in the document's named/root blocks.
+pub fn plan_all_outputs(document: &Document) -> Result<Vec<LanguageOutput>, LitError> {
+    let graph = Graph::build(document)?;
+    let mut outputs = Vec::new();
+    for language in graph.languages() {
+        let resolution = graph.emit(&language)?;
+        outputs.push(LanguageOutput {
+            language: language.clone(),
+            suffix: language_suffix(&language),
+            source: resolution.source,
+            warnings: resolution.warnings,
+        });
+    }
+    Ok(outputs)
+}
+
+/// Return the canonical file suffix for a language tag.
+/// Known languages get their standard suffix; unknown languages use `.{tag}`.
+pub fn language_suffix(language: &str) -> String {
+    match language {
+        "python" => ".py".to_string(),
+        "rust" => ".rs".to_string(),
+        "c" => ".c".to_string(),
+        "javascript" => ".js".to_string(),
+        "typescript" => ".ts".to_string(),
+        _ => format!(".{}", language),
+    }
 }
 
 impl<'a> Graph<'a> {
@@ -1109,5 +1152,55 @@ mod tests {
         let result = emit_document(&document, "python").expect("valid resolution");
         assert_eq!(result.source, "print('ok')\n");
         assert_eq!(result.warnings.len(), 1);
+    }
+    #[test]
+    fn plan_all_outputs_single_language() {
+        let document =
+            crate::parse::parse_document("test.md", "```python $[*]\nprint('test')\n```\n")
+                .expect("valid parse");
+        let outputs = super::plan_all_outputs(&document).expect("valid plan");
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(outputs[0].language, "python");
+        assert_eq!(outputs[0].suffix, ".py");
+        assert_eq!(outputs[0].source, "print('test')\n");
+    }
+
+    #[test]
+    fn plan_all_outputs_multi_language() {
+        let document = crate::parse::parse_document(
+            "test.md",
+            "```python $[*]\nprint('python')\n```\n\n```rust $[*]\nfn main() {}\n```\n",
+        )
+        .expect("valid parse");
+        let mut outputs = super::plan_all_outputs(&document).expect("valid plan");
+        outputs.sort_by(|a, b| a.language.cmp(&b.language));
+
+        assert_eq!(outputs.len(), 2);
+        assert_eq!(outputs[0].language, "python");
+        assert_eq!(outputs[0].suffix, ".py");
+        assert_eq!(outputs[1].language, "rust");
+        assert_eq!(outputs[1].suffix, ".rs");
+    }
+
+    #[test]
+    fn plan_all_outputs_unknown_language() {
+        let document = crate::parse::parse_document("test.md", "```lua $main\nprint('lua')\n```\n")
+            .expect("valid parse");
+        let outputs = super::plan_all_outputs(&document).expect("valid plan");
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(outputs[0].language, "lua");
+        assert_eq!(outputs[0].suffix, ".lua");
+        assert_eq!(outputs[0].source, "print('lua')\n");
+    }
+
+    #[test]
+    fn language_suffix_known_and_unknown() {
+        assert_eq!(super::language_suffix("python"), ".py");
+        assert_eq!(super::language_suffix("rust"), ".rs");
+        assert_eq!(super::language_suffix("c"), ".c");
+        assert_eq!(super::language_suffix("javascript"), ".js");
+        assert_eq!(super::language_suffix("typescript"), ".ts");
+        assert_eq!(super::language_suffix("lua"), ".lua");
+        assert_eq!(super::language_suffix("unknown"), ".unknown");
     }
 }

@@ -54,6 +54,7 @@ pub enum DiagnosticCode {
     InvalidArguments,
     Io,
     Execution,
+    MultipleOutputs,
 }
 
 impl DiagnosticCode {
@@ -74,6 +75,7 @@ impl DiagnosticCode {
             Self::InvalidArguments => "MDLIT013",
             Self::Io => "MDLIT014",
             Self::Execution => "MDLIT015",
+            Self::MultipleOutputs => "MDLIT016",
         }
     }
 }

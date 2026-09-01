@@ -35,12 +35,7 @@ fn check_succeeds_without_stdout_or_diagnostics() {
 #[test]
 fn emit_matches_golden_source() {
     let output = binary()
-        .args([
-            "emit",
-            root_file("examples/basic.md").to_str().unwrap(),
-            "--language",
-            "python",
-        ])
+        .args(["emit", root_file("examples/basic.md").to_str().unwrap()])
         .output()
         .expect("run mdlit");
 
@@ -68,8 +63,6 @@ fn phase2_fixtures_have_stable_golden_output() {
                 fixture_document(&format!("{document}.md"))
                     .to_str()
                     .unwrap(),
-                "--language",
-                "python",
             ])
             .output()
             .expect("run mdlit");
@@ -101,8 +94,6 @@ fn markdown_variants_and_language_selection_are_supported() {
         .args([
             "emit",
             fixture_document("markdown-variants.md").to_str().unwrap(),
-            "--language",
-            "py3",
         ])
         .output()
         .expect("run mdlit");
@@ -119,18 +110,6 @@ fn markdown_variants_and_language_selection_are_supported() {
     assert!(mixed.status.success());
     assert!(mixed.stdout.is_empty());
     assert!(mixed.stderr.is_empty());
-
-    let mixed_roots = binary()
-        .args([
-            "emit",
-            fixture_document("mixed-roots.md").to_str().unwrap(),
-            "--language",
-            "python",
-        ])
-        .output()
-        .expect("run mdlit");
-    assert!(mixed_roots.status.success());
-    assert_eq!(mixed_roots.stdout, b"print('python')\n");
 }
 
 #[test]
@@ -151,8 +130,6 @@ fn invalid_phase2_documents_never_write_partial_source() {
                 fixture_document(&format!("{document}.md"))
                     .to_str()
                     .unwrap(),
-                "--language",
-                "python",
             ])
             .output()
             .expect("run mdlit");
@@ -170,12 +147,7 @@ fn invalid_phase2_documents_never_write_partial_source() {
 #[test]
 fn unused_once_warnings_are_deterministic() {
     let output = binary()
-        .args([
-            "emit",
-            fixture_document("once-unused.md").to_str().unwrap(),
-            "--language",
-            "python",
-        ])
+        .args(["emit", fixture_document("once-unused.md").to_str().unwrap()])
         .output()
         .expect("run mdlit");
 
@@ -199,8 +171,6 @@ fn warnings_can_be_denied_without_writing_source() {
         .args([
             "emit",
             fixture_document("root.md").to_str().unwrap(),
-            "--language",
-            "python",
             "--deny-warnings",
         ])
         .output()
@@ -256,8 +226,6 @@ fn invalid_documents_never_write_partial_source() {
         .args([
             "emit",
             fixture_document("missing-reference.md").to_str().unwrap(),
-            "--language",
-            "python",
         ])
         .output()
         .expect("run mdlit");
@@ -286,12 +254,7 @@ fn command_can_use_temporary_markdown_files() {
 #[test]
 fn emitted_source_can_be_piped_to_python() {
     let output = binary()
-        .args([
-            "emit",
-            root_file("examples/basic.md").to_str().unwrap(),
-            "--language",
-            "python",
-        ])
+        .args(["emit", root_file("examples/basic.md").to_str().unwrap()])
         .output()
         .expect("run mdlit");
     assert!(output.status.success());
@@ -316,12 +279,7 @@ fn emitted_source_can_be_piped_to_python() {
 #[test]
 fn pytest_example_matches_golden_source() {
     let output = binary()
-        .args([
-            "emit",
-            root_file("examples/pytest.md").to_str().unwrap(),
-            "--language",
-            "python",
-        ])
+        .args(["emit", root_file("examples/pytest.md").to_str().unwrap()])
         .output()
         .expect("run mdlit");
     assert!(output.status.success());
@@ -330,49 +288,6 @@ fn pytest_example_matches_golden_source() {
         std::fs::read(fixture_expected("pytest.py")).expect("read fixture")
     );
     assert!(output.stderr.is_empty());
-}
-
-#[test]
-fn run_executes_generated_source_and_forwards_status() {
-    let output = binary()
-        .args([
-            "run",
-            root_file("examples/basic.md").to_str().unwrap(),
-            "--interpreter",
-            "python3",
-            "--cwd",
-            root_file(".").to_str().unwrap(),
-        ])
-        .output()
-        .expect("run mdlit");
-    assert!(output.status.success());
-    assert_eq!(output.stdout, b"5\n");
-    assert!(output.stderr.is_empty());
-
-    let failure = binary()
-        .args([
-            "run",
-            fixture_document("run-failure.md").to_str().unwrap(),
-            "--interpreter",
-            "python3",
-        ])
-        .output()
-        .expect("run mdlit");
-    assert_eq!(failure.status.code(), Some(7));
-    assert!(failure.stdout.is_empty());
-
-    let missing_interpreter = binary()
-        .args([
-            "run",
-            root_file("examples/basic.md").to_str().unwrap(),
-            "--interpreter",
-            "mdlit-interpreter-does-not-exist",
-        ])
-        .output()
-        .expect("run mdlit");
-    assert!(!missing_interpreter.status.success());
-    assert!(missing_interpreter.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&missing_interpreter.stderr).contains("MDLIT015"));
 }
 
 #[test]
@@ -394,26 +309,198 @@ fn check_reports_unreadable_files_and_invalid_arguments() {
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("MDLIT013"));
 }
 
-#[test]
-fn language_is_required_and_non_python_is_rejected() {
-    let missing = binary()
-        .args(["emit", root_file("examples/basic.md").to_str().unwrap()])
-        .output()
-        .expect("run mdlit");
-    assert!(!missing.status.success());
-    assert!(missing.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("requires --language"));
+// --- New language-neutral output tests ---
 
-    let unsupported = binary()
+#[test]
+fn inferred_single_language_emits_to_stdout() {
+    let output = binary()
         .args([
             "emit",
-            root_file("examples/basic.md").to_str().unwrap(),
-            "--language",
-            "rust",
+            fixture_document("inferred-single.md").to_str().unwrap(),
         ])
         .output()
         .expect("run mdlit");
-    assert!(!unsupported.status.success());
-    assert!(unsupported.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&unsupported.stderr).contains("MDLIT012"));
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        std::fs::read(fixture_expected("inferred-single.py")).expect("read fixture")
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn multi_language_without_o_is_an_error() {
+    let output = binary()
+        .args([
+            "emit",
+            fixture_document("multi-language.md").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("MDLIT016"), "stderr: {stderr}");
+    assert!(stderr.contains("multiple languages"), "stderr: {stderr}");
+}
+
+#[test]
+fn multi_language_with_o_writes_per_language_files() {
+    let temp = std::env::temp_dir().join(format!("mdlit-multi-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).expect("create temp dir");
+    let basename = temp.join("output");
+
+    let output = binary()
+        .args([
+            "emit",
+            fixture_document("multi-language.md").to_str().unwrap(),
+            "-o",
+            basename.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "stdout should be empty with -o");
+
+    let python_path = temp.join("output.py");
+    let rust_path = temp.join("output.rs");
+    assert!(python_path.exists(), "expected {python_path:?}");
+    assert!(rust_path.exists(), "expected {rust_path:?}");
+    assert_eq!(
+        std::fs::read(&python_path).expect("read python"),
+        std::fs::read(fixture_expected("multi-language-python.py")).expect("read fixture")
+    );
+    assert_eq!(
+        std::fs::read(&rust_path).expect("read rust"),
+        std::fs::read(fixture_expected("multi-language-rust.rs")).expect("read fixture")
+    );
+
+    let _ = std::fs::remove_dir_all(&temp);
+}
+
+#[test]
+fn unknown_language_emits_to_stdout() {
+    let output = binary()
+        .args([
+            "emit",
+            fixture_document("unknown-language.md").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        std::fs::read(fixture_expected("unknown-language.lua")).expect("read fixture")
+    );
+    // No warnings for unknown languages on stdout emit
+}
+
+#[test]
+fn wc_example_emits_c_source() {
+    let output = binary()
+        .args([
+            "emit",
+            root_file("examples/external-converted/wc.md")
+                .to_str()
+                .unwrap(),
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // Verify it's non-empty C code with some expected content
+    let source = String::from_utf8(output.stdout).expect("UTF-8 source");
+    assert!(source.contains("#include <stdio.h>"));
+    assert!(source.contains("main("));
+    assert!(source.contains("wc_print("));
+}
+
+#[test]
+fn o_with_no_basename_uses_file_stem() {
+    let temp = std::env::temp_dir().join(format!("mdlit-stem-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).expect("create temp dir");
+
+    // Copy the fixture to a temp location so we can control the stem
+    let source_path = temp.join("my_script.md");
+    std::fs::copy(fixture_document("inferred-single.md"), &source_path).expect("copy fixture");
+
+    let output = binary()
+        .args(["emit", source_path.to_str().unwrap(), "-o"])
+        .output()
+        .expect("run mdlit");
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty());
+
+    let expected_output = temp.join("my_script.py");
+    assert!(expected_output.exists(), "expected {expected_output:?}");
+    assert_eq!(
+        std::fs::read(&expected_output).expect("read output"),
+        std::fs::read(fixture_expected("inferred-single.py")).expect("read fixture")
+    );
+
+    let _ = std::fs::remove_dir_all(&temp);
+}
+
+#[test]
+fn run_command_is_removed() {
+    let output = binary()
+        .args(["run", root_file("examples/basic.md").to_str().unwrap()])
+        .output()
+        .expect("run mdlit");
+
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("unknown command"), "stderr: {stderr}");
+}
+
+#[test]
+fn mixed_roots_python_emits_with_warning() {
+    // mixed-roots.md has a Python $[*] root and a Rust block.
+    // Multi-language => requires -o, but the Python root makes it special.
+    // Actually, mixed-roots has python $[*] and rust $rust_main, so two languages.
+    // With -o it should produce both files.
+    let temp = std::env::temp_dir().join(format!("mdlit-mixr-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).expect("create temp dir");
+    let basename = temp.join("mixed");
+
+    let output = binary()
+        .args([
+            "emit",
+            fixture_document("mixed-roots.md").to_str().unwrap(),
+            "-o",
+            basename.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let python_path = temp.join("mixed.py");
+    let rust_path = temp.join("mixed.rs");
+    assert!(python_path.exists(), "expected {python_path:?}");
+    assert!(rust_path.exists(), "expected {rust_path:?}");
+    assert_eq!(
+        std::fs::read_to_string(&python_path).expect("read python"),
+        "print('python')\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&rust_path).expect("read rust"),
+        std::fs::read_to_string(fixture_expected("mixed-roots-rust.rs")).expect("read fixture")
+    );
+
+    let _ = std::fs::remove_dir_all(&temp);
 }

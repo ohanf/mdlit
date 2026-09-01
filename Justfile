@@ -24,3 +24,6 @@ lint:
     cargo clippy --workspace --all-targets -- -D warnings
 
 ci: fmt-check check test python-test python-example-test lint
+
+wc *files='wc.c':
+  cargo run -q -- emit examples/external-converted/wc.md > wc.c && gcc wc.c -o wc && ./wc {{files}} && rm wc.c wc

@@ -62,7 +62,7 @@ def _emit_markdown(path: Path) -> str:
             "mdlit native extension is unavailable; run `uv sync` or install pytest-mdlit"
         ) from error
 
-    return _native.emit(str(path), path.read_text(encoding="utf-8"), "python")
+    return _native.emit(str(path), path.read_text(encoding="utf-8"))
 
 
 def _package_parts(path: Path) -> list[str]:
