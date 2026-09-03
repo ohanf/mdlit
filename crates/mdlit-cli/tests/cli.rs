@@ -73,7 +73,7 @@ fn phase2_fixtures_have_stable_golden_output() {
             assert_eq!(
                 stderr,
                 format!(
-                    "{}:1:1: warning[MDLIT010]: block `$unused` is unreachable from the explicit `python` root and will be skipped\n",
+                    "warning[MDLIT010]: block `$unused` is unreachable from the explicit `python` root and will be skipped\n  ┌─ {}:1:1\n  │\n1 │ ```python $unused\n  │ ^^^^^^^^^^^^^^^^^\n2 │ unused = True\n\n",
                     fixture_document("root.md").display()
                 )
             );
@@ -159,7 +159,7 @@ fn unused_once_warnings_are_deterministic() {
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
         format!(
-            "{}:1:1: warning[MDLIT010]: include-once block `$unused` is unused and will be skipped\n",
+            "warning[MDLIT010]: include-once block `$unused` is unused and will be skipped\n  ┌─ {}:1:1\n  │\n1 │ ```python $[unused]\n  │ ^^^^^^^^^^^^^^^^^^^\n2 │ unused = True\n\n",
             fixture_document("once-unused.md").display()
         )
     );
@@ -681,4 +681,64 @@ fn short_h_and_long_help_work_at_top_and_subcommand_levels() {
     assert!(emit_help.status.success());
     let emit_out = String::from_utf8_lossy(&emit_help.stdout);
     assert!(emit_out.contains("Write output to file(s) with canonical language suffixes"));
+}
+
+#[test]
+fn no_diagnostic_spans_omits_excerpts_and_outputs_concise_diagnostics() {
+    // 1. Emit warning with --no-diagnostic-spans
+    let concise_warn = binary()
+        .args([
+            "emit",
+            fixture_document("once-unused.md").to_str().unwrap(),
+            "--no-diagnostic-spans",
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(concise_warn.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&concise_warn.stderr),
+        format!(
+            "{}:1:1: warning[MDLIT010]: include-once block `$unused` is unused and will be skipped\n",
+            fixture_document("once-unused.md").display()
+        )
+    );
+
+    // 2. Check failure with --no-diagnostic-spans (includes related note)
+    let concise_err = binary()
+        .args([
+            "check",
+            fixture_document("duplicate-id.md").to_str().unwrap(),
+            "--no-diagnostic-spans",
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(!concise_err.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&concise_err.stderr),
+        format!(
+            "{}:5:1: error[MDLIT003]: duplicate block ID `$same` for language `python`\n",
+            fixture_document("duplicate-id.md").display()
+        )
+    );
+
+    // 3. Default check produces verbose ASCII excerpts for primary and related spans
+    let verbose_err = binary()
+        .args([
+            "check",
+            fixture_document("duplicate-id.md").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(!verbose_err.status.success());
+    let verbose_stderr = String::from_utf8_lossy(&verbose_err.stderr);
+    assert_eq!(
+        verbose_stderr,
+        format!(
+            "error[MDLIT003]: duplicate block ID `$same` for language `python`\n  ┌─ {}:5:1\n  │\n1 │ ```python $same\n  │ --------------- the first base declaration is here\n2 │ one = 1\n3 │ ```\n4 │ \n5 │ ```python $same\n  │ ^^^^^^^^^^^^^^^ ID re-declared here\n6 │ two = 2\n\n",
+            fixture_document("duplicate-id.md").display()
+        )
+    );
 }

@@ -6,5 +6,6 @@ license = "MIT"
 description = "Markdown block parsing and source materialization for mdlit"
 
 [dependencies]
+codespan-reporting = "0.13"
 pulldown-cmark = "0.13"
 toml = "0.8"

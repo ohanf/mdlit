@@ -159,6 +159,7 @@ pub struct Diagnostic {
     pub code: DiagnosticCode,
     pub message: String,
     pub location: Option<Location>,
+    pub label: Option<String>,
     pub related: Vec<RelatedLocation>,
 }
 
@@ -180,6 +181,7 @@ impl Diagnostic {
             code,
             message: message.into(),
             location: Some(Location::new(path, span)),
+            label: None,
             related: Vec::new(),
         }
     }
@@ -195,6 +197,7 @@ impl Diagnostic {
             code,
             message: message.into(),
             location: Some(Location::new(path, span)),
+            label: None,
             related: Vec::new(),
         }
     }
@@ -209,7 +212,33 @@ impl Diagnostic {
             code,
             message: message.into(),
             location: None,
+            label: None,
             related: Vec::new(),
+        }
+    }
+
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    pub fn primary_label(&self) -> Option<&str> {
+        if let Some(label) = &self.label {
+            return Some(label.as_str());
+        }
+        match self.code {
+            DiagnosticCode::DuplicateId => Some("ID re-declared here"),
+            DiagnosticCode::DuplicateRoot => Some("duplicate root declared here"),
+            DiagnosticCode::MissingExtensionBase => {
+                Some("extension block declared without a preceding base declaration")
+            }
+            DiagnosticCode::RoleConflict => Some("conflicting block role"),
+            DiagnosticCode::MissingReference => Some("referenced undefined block here"),
+            DiagnosticCode::LanguageMismatch => Some("language mismatch"),
+            DiagnosticCode::Cycle => Some("cycle closes here"),
+            DiagnosticCode::OnceMultipleUse => Some("referenced again here"),
+            DiagnosticCode::UnknownMetadataField => Some("unknown metadata field"),
+            _ => None,
         }
     }
 
@@ -219,6 +248,16 @@ impl Diagnostic {
             message: message.into(),
         });
         self
+    }
+
+    pub fn format_with_options(&self, show_spans: bool) -> String {
+        struct FormatterWrapper<'a>(&'a Diagnostic, bool);
+        impl fmt::Display for FormatterWrapper<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write_diagnostic_with_options(f, self.0, self.1)
+            }
+        }
+        format!("{}", FormatterWrapper(self, show_spans))
     }
 }
 
@@ -247,6 +286,14 @@ impl LitError {
     pub fn is_empty(&self) -> bool {
         self.diagnostics.is_empty()
     }
+
+    pub fn format_with_options(&self, show_spans: bool) -> String {
+        self.diagnostics
+            .iter()
+            .map(|d| d.format_with_options(show_spans))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 impl fmt::Display for LitError {
@@ -255,7 +302,7 @@ impl fmt::Display for LitError {
             if index != 0 {
                 writeln!(formatter)?;
             }
-            write_diagnostic(formatter, diagnostic)?;
+            write_diagnostic_with_options(formatter, diagnostic, true)?;
         }
         Ok(())
     }
@@ -264,6 +311,24 @@ impl fmt::Display for LitError {
 impl Error for LitError {}
 
 pub fn write_diagnostic(
+    formatter: &mut fmt::Formatter<'_>,
+    diagnostic: &Diagnostic,
+) -> fmt::Result {
+    write_diagnostic_with_options(formatter, diagnostic, true)
+}
+
+pub fn write_diagnostic_with_options(
+    formatter: &mut fmt::Formatter<'_>,
+    diagnostic: &Diagnostic,
+    show_spans: bool,
+) -> fmt::Result {
+    if !show_spans {
+        return write_concise_diagnostic(formatter, diagnostic);
+    }
+    write_verbose_diagnostic(formatter, diagnostic)
+}
+
+fn write_concise_diagnostic(
     formatter: &mut fmt::Formatter<'_>,
     diagnostic: &Diagnostic,
 ) -> fmt::Result {
@@ -277,7 +342,7 @@ pub fn write_diagnostic(
             diagnostic.severity.as_str(),
             diagnostic.code.as_str(),
             diagnostic.message
-        )?;
+        )
     } else {
         write!(
             formatter,
@@ -285,20 +350,213 @@ pub fn write_diagnostic(
             diagnostic.severity.as_str(),
             diagnostic.code.as_str(),
             diagnostic.message
-        )?;
+        )
     }
+}
+
+fn write_verbose_diagnostic(
+    formatter: &mut fmt::Formatter<'_>,
+    diagnostic: &Diagnostic,
+) -> fmt::Result {
+    use codespan_reporting::diagnostic::{
+        Diagnostic as CsDiagnostic, Label, Severity as CsSeverity,
+    };
+    use codespan_reporting::files::SimpleFiles;
+    use codespan_reporting::term::{self, Config};
+
+    let mut files = SimpleFiles::new();
+    let mut file_ids = std::collections::HashMap::new();
+
+    let mut get_file_id = |path: &str| -> Option<usize> {
+        if let Some(&id) = file_ids.get(path) {
+            return Some(id);
+        }
+        if let Ok(source) = std::fs::read_to_string(path) {
+            let id = files.add(path.to_string(), source);
+            file_ids.insert(path.to_string(), id);
+            Some(id)
+        } else {
+            None
+        }
+    };
+
+    let cs_severity = match diagnostic.severity {
+        Severity::Error => CsSeverity::Error,
+        Severity::Warning => CsSeverity::Warning,
+    };
+
+    let mut cs_diagnostic = CsDiagnostic::new(cs_severity)
+        .with_code(diagnostic.code.as_str())
+        .with_message(&diagnostic.message);
+
+    let mut labels = Vec::new();
+
+    // Add secondary labels first so primary label takes precedence / appears after
+    for related in &diagnostic.related {
+        if let Some(file_id) = get_file_id(&related.location.path) {
+            labels.push(
+                Label::secondary(
+                    file_id,
+                    related.location.span.start..related.location.span.end,
+                )
+                .with_message(&related.message),
+            );
+        }
+    }
+
+    if let Some(location) = &diagnostic.location {
+        if let Some(file_id) = get_file_id(&location.path) {
+            let mut label = Label::primary(file_id, location.span.start..location.span.end);
+            if let Some(msg) = diagnostic.primary_label() {
+                label = label.with_message(msg);
+            }
+            labels.push(label);
+        } else {
+            return write_concise_diagnostic(formatter, diagnostic);
+        }
+    }
+
+    if !labels.is_empty() {
+        cs_diagnostic = cs_diagnostic.with_labels(labels);
+    }
+
+    let config = Config {
+        before_label_lines: 1,
+        after_label_lines: 1,
+        ..Default::default()
+    };
+
+    let mut rendered = String::new();
+    if term::emit_to_string(&mut rendered, &config, &files, &cs_diagnostic).is_ok() {
+        write!(formatter, "{}", rendered.trim_end_matches('\n'))
+    } else {
+        write_concise_diagnostic(formatter, diagnostic)
+    }
+}
+
+/// Emit a diagnostic to stderr using `StandardStream` with automatic terminal color detection
+/// and Unicode box-drawing diagnostics.
+pub fn emit_diagnostic_to_stderr(diagnostic: &Diagnostic, show_spans: bool) {
+    if !show_spans {
+        eprintln!("{}", diagnostic.format_with_options(false));
+        return;
+    }
+    use codespan_reporting::diagnostic::{
+        Diagnostic as CsDiagnostic, Label, Severity as CsSeverity,
+    };
+    use codespan_reporting::files::SimpleFiles;
+    use codespan_reporting::term::{
+        self,
+        termcolor::{ColorChoice, StandardStream},
+        Config,
+    };
+
+    let mut files = SimpleFiles::new();
+    let mut file_ids = std::collections::HashMap::new();
+
+    let mut get_file_id = |path: &str| -> Option<usize> {
+        if let Some(&id) = file_ids.get(path) {
+            return Some(id);
+        }
+        if let Ok(source) = std::fs::read_to_string(path) {
+            let id = files.add(path.to_string(), source);
+            file_ids.insert(path.to_string(), id);
+            Some(id)
+        } else {
+            None
+        }
+    };
+
+    let cs_severity = match diagnostic.severity {
+        Severity::Error => CsSeverity::Error,
+        Severity::Warning => CsSeverity::Warning,
+    };
+
+    let mut cs_diagnostic = CsDiagnostic::new(cs_severity)
+        .with_code(diagnostic.code.as_str())
+        .with_message(&diagnostic.message);
+
+    let mut labels = Vec::new();
 
     for related in &diagnostic.related {
-        writeln!(formatter)?;
-        write!(
-            formatter,
-            "  note: {}:{}:{}: {}",
-            related.location.path,
-            related.location.span.line,
-            related.location.span.column,
-            related.message
-        )?;
+        if let Some(file_id) = get_file_id(&related.location.path) {
+            labels.push(
+                Label::secondary(
+                    file_id,
+                    related.location.span.start..related.location.span.end,
+                )
+                .with_message(&related.message),
+            );
+        }
     }
 
-    Ok(())
+    if let Some(location) = &diagnostic.location {
+        if let Some(file_id) = get_file_id(&location.path) {
+            let mut label = Label::primary(file_id, location.span.start..location.span.end);
+            if let Some(msg) = diagnostic.primary_label() {
+                label = label.with_message(msg);
+            }
+            labels.push(label);
+        } else {
+            eprintln!("{}", diagnostic.format_with_options(false));
+            return;
+        }
+    }
+
+    if !labels.is_empty() {
+        cs_diagnostic = cs_diagnostic.with_labels(labels);
+    }
+
+    let config = Config {
+        before_label_lines: 1,
+        after_label_lines: 1,
+        ..Default::default()
+    };
+
+    let mut writer = StandardStream::stderr(ColorChoice::Auto);
+    if term::emit_to_write_style(&mut writer, &config, &files, &cs_diagnostic).is_err() {
+        eprintln!("{}", diagnostic.format_with_options(false));
+    }
+}
+
+/// Emit all diagnostics in a `LitError` to stderr using automatic color and Unicode formatting.
+pub fn emit_error_to_stderr(error: &LitError, show_spans: bool) {
+    for diagnostic in error.diagnostics() {
+        emit_diagnostic_to_stderr(diagnostic, show_spans);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_concise_diagnostics() {
+        let diagnostic = Diagnostic::error(
+            DiagnosticCode::MalformedDeclaration,
+            "bad declaration",
+            "test.md",
+            Span::new(0, 10, 1, 1),
+        )
+        .with_related(
+            Location::new("test.md", Span::new(20, 30, 3, 5)),
+            "related here",
+        );
+
+        let concise = diagnostic.format_with_options(false);
+        assert_eq!(concise, "test.md:1:1: error[MDLIT001]: bad declaration");
+    }
+
+    #[test]
+    fn formats_diagnostics_without_location() {
+        let diagnostic = Diagnostic::without_location(
+            Severity::Error,
+            DiagnosticCode::InvalidArguments,
+            "missing arguments",
+        );
+        assert_eq!(
+            diagnostic.format_with_options(false),
+            "error[MDLIT013]: missing arguments"
+        );
+    }
 }

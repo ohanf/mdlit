@@ -5,8 +5,8 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use mdlit_core::{
-    parse_document, plan_all_outputs, validate_document, Diagnostic, DiagnosticCode, LitError,
-    Severity,
+    emit_diagnostic_to_stderr, emit_error_to_stderr, parse_document, plan_all_outputs,
+    validate_document, Diagnostic, DiagnosticCode, LitError, Severity,
 };
 
 #[derive(Parser, Debug)]
@@ -61,6 +61,13 @@ struct CheckArgs {
         long_help = "Treat all warnings as fatal errors and return a non-zero exit status."
     )]
     deny_warnings: bool,
+
+    #[arg(
+        long = "no-diagnostic-spans",
+        help = "Omit source code excerpts and caret spans from diagnostics",
+        long_help = "Omit source code excerpts and caret spans from diagnostics, producing concise single-line locations."
+    )]
+    no_diagnostic_spans: bool,
 }
 
 #[derive(Args, Debug)]
@@ -85,19 +92,37 @@ struct EmitArgs {
         long_help = "Treat all warnings as fatal errors and return a non-zero exit status without writing output."
     )]
     deny_warnings: bool,
+
+    #[arg(
+        long = "no-diagnostic-spans",
+        help = "Omit source code excerpts and caret spans from diagnostics",
+        long_help = "Omit source code excerpts and caret spans from diagnostics, producing concise single-line locations."
+    )]
+    no_diagnostic_spans: bool,
+}
+
+struct CliError {
+    error: LitError,
+    show_spans: bool,
+}
+
+impl CliError {
+    fn new(error: LitError, show_spans: bool) -> Self {
+        Self { error, show_spans }
+    }
 }
 
 fn main() -> ExitCode {
     match run(env::args().collect()) {
         Ok(status) => status,
-        Err(error) => {
-            eprintln!("{error}");
+        Err(cli_err) => {
+            emit_error_to_stderr(&cli_err.error, cli_err.show_spans);
             ExitCode::from(1)
         }
     }
 }
 
-fn run(arguments: Vec<String>) -> Result<ExitCode, LitError> {
+fn run(arguments: Vec<String>) -> Result<ExitCode, CliError> {
     let cli = match Cli::try_parse_from(&arguments) {
         Ok(cli) => cli,
         Err(err) => {
@@ -113,11 +138,14 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, LitError> {
             } else {
                 msg
             };
-            return Err(LitError::from_diagnostic(Diagnostic::without_location(
-                Severity::Error,
-                DiagnosticCode::InvalidArguments,
-                formatted,
-            )));
+            return Err(CliError::new(
+                LitError::from_diagnostic(Diagnostic::without_location(
+                    Severity::Error,
+                    DiagnosticCode::InvalidArguments,
+                    formatted,
+                )),
+                true,
+            ));
         }
     };
 
@@ -132,33 +160,44 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, LitError> {
     }
 
     let Some(command) = cli.command else {
-        return Err(usage_error("missing command"));
+        return Err(CliError::new(usage_error("missing command"), true));
     };
 
     match command {
         Commands::Check(args) => {
-            let source = read_source(&args.path)?;
-            let document = parse_document(&args.path, &source)?;
-            let report = validate_document(&document)?;
+            let show_spans = !args.no_diagnostic_spans;
+            let source = read_source(&args.path).map_err(|e| CliError::new(e, show_spans))?;
+            let document =
+                parse_document(&args.path, &source).map_err(|e| CliError::new(e, show_spans))?;
+            let report = validate_document(&document).map_err(|e| CliError::new(e, show_spans))?;
             if args.deny_warnings && !report.warnings.is_empty() {
-                return Err(warnings_as_errors(&report.warnings));
+                return Err(CliError::new(
+                    warnings_as_errors(&report.warnings),
+                    show_spans,
+                ));
             }
-            print_warnings(&report.warnings);
+            print_warnings(&report.warnings, show_spans);
             Ok(ExitCode::SUCCESS)
         }
         Commands::Emit(args) => {
-            let source = read_source(&args.path)?;
-            let document = parse_document(&args.path, &source)?;
+            let show_spans = !args.no_diagnostic_spans;
+            let source = read_source(&args.path).map_err(|e| CliError::new(e, show_spans))?;
+            let document =
+                parse_document(&args.path, &source).map_err(|e| CliError::new(e, show_spans))?;
 
             if let Some(ref output_basename) = args.output {
                 // -o mode: write one file per language
-                let outputs = plan_all_outputs(&document)?;
+                let outputs =
+                    plan_all_outputs(&document).map_err(|e| CliError::new(e, show_spans))?;
                 if outputs.is_empty() {
-                    return Err(LitError::from_diagnostic(Diagnostic::without_location(
-                        Severity::Error,
-                        DiagnosticCode::NoOutput,
-                        "document has no named blocks to emit",
-                    )));
+                    return Err(CliError::new(
+                        LitError::from_diagnostic(Diagnostic::without_location(
+                            Severity::Error,
+                            DiagnosticCode::NoOutput,
+                            "document has no named blocks to emit",
+                        )),
+                        show_spans,
+                    ));
                 }
 
                 let base_path = if output_basename.is_empty() {
@@ -173,9 +212,9 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, LitError> {
                 }
 
                 if args.deny_warnings && !all_warnings.is_empty() {
-                    return Err(warnings_as_errors(&all_warnings));
+                    return Err(CliError::new(warnings_as_errors(&all_warnings), show_spans));
                 }
-                print_warnings(&all_warnings);
+                print_warnings(&all_warnings, show_spans);
 
                 let parent = base_path.parent();
                 let stem = base_path
@@ -195,40 +234,53 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, LitError> {
                         PathBuf::from(&filename)
                     };
                     fs::write(&out_path, &output.source).map_err(|error| {
-                        LitError::from_diagnostic(Diagnostic::without_location(
-                            Severity::Error,
-                            DiagnosticCode::Io,
-                            format!("could not write `{}`: {error}", out_path.display()),
-                        ))
+                        CliError::new(
+                            LitError::from_diagnostic(Diagnostic::without_location(
+                                Severity::Error,
+                                DiagnosticCode::Io,
+                                format!("could not write `{}`: {error}", out_path.display()),
+                            )),
+                            show_spans,
+                        )
                     })?;
                 }
                 Ok(ExitCode::SUCCESS)
             } else {
                 // stdout mode: must be exactly one language
-                let outputs = plan_all_outputs(&document)?;
+                let outputs =
+                    plan_all_outputs(&document).map_err(|e| CliError::new(e, show_spans))?;
                 if outputs.is_empty() {
-                    return Err(LitError::from_diagnostic(Diagnostic::without_location(
-                        Severity::Error,
-                        DiagnosticCode::NoOutput,
-                        "document has no named blocks to emit",
-                    )));
+                    return Err(CliError::new(
+                        LitError::from_diagnostic(Diagnostic::without_location(
+                            Severity::Error,
+                            DiagnosticCode::NoOutput,
+                            "document has no named blocks to emit",
+                        )),
+                        show_spans,
+                    ));
                 }
                 if outputs.len() > 1 {
                     let langs: Vec<_> = outputs.iter().map(|o| o.language.as_str()).collect();
-                    return Err(LitError::from_diagnostic(Diagnostic::without_location(
-                        Severity::Error,
-                        DiagnosticCode::MultipleOutputs,
-                        format!(
-                            "document contains multiple languages ({}); use -o to write one file per language",
-                            langs.join(", ")
-                        ),
-                    )));
+                    return Err(CliError::new(
+                        LitError::from_diagnostic(Diagnostic::without_location(
+                            Severity::Error,
+                            DiagnosticCode::MultipleOutputs,
+                            format!(
+                                "document contains multiple languages ({}); use -o to write one file per language",
+                                langs.join(", ")
+                            ),
+                        )),
+                        show_spans,
+                    ));
                 }
                 let output = &outputs[0];
                 if args.deny_warnings && !output.warnings.is_empty() {
-                    return Err(warnings_as_errors(&output.warnings));
+                    return Err(CliError::new(
+                        warnings_as_errors(&output.warnings),
+                        show_spans,
+                    ));
                 }
-                print_warnings(&output.warnings);
+                print_warnings(&output.warnings, show_spans);
                 print!("{}", output.source);
                 Ok(ExitCode::SUCCESS)
             }
@@ -280,9 +332,9 @@ fn read_source(path: &str) -> Result<String, LitError> {
     })
 }
 
-fn print_warnings(warnings: &[Diagnostic]) {
+fn print_warnings(warnings: &[Diagnostic], show_spans: bool) {
     for warning in warnings {
-        eprintln!("{warning}");
+        emit_diagnostic_to_stderr(warning, show_spans);
     }
 }
 

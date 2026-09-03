@@ -124,7 +124,11 @@ pub fn parse_document(path: impl Into<String>, source: &str) -> Result<Document,
             Event::End(TagEnd::CodeBlock) => {
                 if let Some(mut block) = pending.take() {
                     block.end = range.end;
-                    let span = span_at(source, block.start, block.end);
+                    let decl_end = source[block.start..block.body_source_start]
+                        .trim_end_matches(['\r', '\n'])
+                        .len()
+                        + block.start;
+                    let span = span_at(source, block.start, decl_end);
                     let body_start = block
                         .first_text_offset
                         .unwrap_or(block.body_source_start)
@@ -198,6 +202,7 @@ pub fn canonical_language(raw: &str) -> String {
     }
 }
 
+#[allow(clippy::result_large_err)]
 fn parse_info(
     info: &str,
     path: &str,

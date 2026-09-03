@@ -404,10 +404,10 @@ workflow.
 
 ### 23. Make diagnostics configurable
 
-- [ ] Render default clippy-like ASCII excerpts with primary and related spans.
-- [ ] Add boolean `diagnostic_spans` configuration and CLI `--no-diagnostic-spans`; the
+- [x] Render default clippy-like ASCII excerpts with primary and related spans.
+- [x] Add boolean `diagnostic_spans` configuration and CLI `--no-diagnostic-spans`; the
   concise mode must retain codes, messages, paths, line/column locations, and notes.
-- [ ] Snapshot representative parse, graph, warning, output-planning, and CLI failures
+- [x] Snapshot representative parse, graph, warning, output-planning, and CLI failures
   in both verbosity modes.
 
 ### 24. Add extended inline-TOML metadata
