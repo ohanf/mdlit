@@ -624,3 +624,61 @@ fn mixed_markup_fixture_has_golden_output() {
         std::fs::read(fixture_expected("mixed-markup.py")).expect("read fixture")
     );
 }
+
+#[test]
+fn list_warnings_lists_warning_codes_and_exits_cleanly() {
+    let output = binary()
+        .args(["--list-warnings"])
+        .output()
+        .expect("run mdlit");
+
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Warning diagnostic codes:"));
+    assert!(stdout.contains("MDLIT012:"));
+    assert!(stdout.contains("MDLIT017:"));
+    // Errors should not appear in warning list
+    assert!(!stdout.contains("MDLIT001:"));
+}
+
+#[test]
+fn list_diagnostics_lists_all_codes_and_exits_cleanly() {
+    let output = binary()
+        .args(["--list-diagnostics"])
+        .output()
+        .expect("run mdlit");
+
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Diagnostic codes:"));
+    assert!(stdout.contains("MDLIT001 [error]:"));
+    assert!(stdout.contains("MDLIT012 [warning]:"));
+    assert!(stdout.contains("MDLIT017 [warning]:"));
+}
+
+#[test]
+fn short_h_and_long_help_work_at_top_and_subcommand_levels() {
+    // Top-level -h
+    let short_help = binary().args(["-h"]).output().expect("run mdlit");
+    assert!(short_help.status.success());
+    let short_out = String::from_utf8_lossy(&short_help.stdout);
+    assert!(short_out.contains("Usage:"));
+
+    // Top-level --help
+    let long_help = binary().args(["--help"]).output().expect("run mdlit");
+    assert!(long_help.status.success());
+    let long_out = String::from_utf8_lossy(&long_help.stdout);
+    assert!(long_out.contains("Usage:"));
+    assert!(long_out.contains("Languages are inferred from named blocks"));
+
+    // Subcommand emit --help
+    let emit_help = binary()
+        .args(["emit", "--help"])
+        .output()
+        .expect("run mdlit");
+    assert!(emit_help.status.success());
+    let emit_out = String::from_utf8_lossy(&emit_help.stdout);
+    assert!(emit_out.contains("Write output to file(s) with canonical language suffixes"));
+}

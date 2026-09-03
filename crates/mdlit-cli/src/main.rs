@@ -1,14 +1,94 @@
 use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
+use clap::{Args, Parser, Subcommand};
 use mdlit_core::{
     parse_document, plan_all_outputs, validate_document, Diagnostic, DiagnosticCode, LitError,
     Severity,
 };
 
+#[derive(Parser, Debug)]
+#[command(
+    name = "mdlit",
+    about = "Literate programming tool for Markdown",
+    long_about = "mdlit validates and emits source code from Markdown documents with embedded code blocks.\n\nLanguages are inferred from named blocks. With one language, generated source is written to stdout. With multiple languages or -o, one file per language is written using canonical suffixes (e.g. .py, .rs). Diagnostics go to stderr.",
+    version
+)]
+struct Cli {
+    #[arg(
+        long = "list-warnings",
+        help = "List warning diagnostic codes and exit",
+        long_help = "List all warning diagnostic codes with their codes and descriptions, then exit cleanly."
+    )]
+    list_warnings: bool,
+
+    #[arg(
+        long = "list-diagnostics",
+        help = "List all diagnostic codes and exit",
+        long_help = "List all diagnostic codes (errors and warnings) with their codes, default severities, and descriptions, then exit cleanly."
+    )]
+    list_diagnostics: bool,
+
+    #[command(subcommand)]
+    command: Option<Commands>,
+}
+
+#[derive(Subcommand, Debug)]
+enum Commands {
+    #[command(
+        about = "Validate a Markdown document without emitting source",
+        long_about = "Parse the document and validate every named block and reference, detecting duplicate IDs, missing targets, cycles, malformed syntax, ambiguous roots, and invalid single-use references."
+    )]
+    Check(CheckArgs),
+
+    #[command(
+        about = "Emit source code from a Markdown document",
+        long_about = "Infer language-specific output streams or aggregate streams, expand macros, validate include-once references, and write source to stdout or files."
+    )]
+    Emit(EmitArgs),
+}
+
+#[derive(Args, Debug)]
+struct CheckArgs {
+    #[arg(value_name = "FILE", help = "Markdown document to check")]
+    path: String,
+
+    #[arg(
+        long = "deny-warnings",
+        help = "Treat warnings as errors",
+        long_help = "Treat all warnings as fatal errors and return a non-zero exit status."
+    )]
+    deny_warnings: bool,
+}
+
+#[derive(Args, Debug)]
+struct EmitArgs {
+    #[arg(value_name = "FILE", help = "Markdown document to emit")]
+    path: String,
+
+    #[arg(
+        short = 'o',
+        long = "output",
+        num_args = 0..=1,
+        default_missing_value = "",
+        value_name = "BASENAME",
+        help = "Write output to file(s) with canonical language suffixes",
+        long_help = "Write output to file(s) with canonical language suffixes (e.g. .py, .rs). If BASENAME is omitted, uses the Markdown file stem."
+    )]
+    output: Option<String>,
+
+    #[arg(
+        long = "deny-warnings",
+        help = "Treat warnings as errors",
+        long_help = "Treat all warnings as fatal errors and return a non-zero exit status without writing output."
+    )]
+    deny_warnings: bool,
+}
+
 fn main() -> ExitCode {
-    match run(env::args().skip(1).collect()) {
+    match run(env::args().collect()) {
         Ok(status) => status,
         Err(error) => {
             eprintln!("{error}");
@@ -17,27 +97,56 @@ fn main() -> ExitCode {
     }
 }
 
-use std::process::ExitCode;
-
 fn run(arguments: Vec<String>) -> Result<ExitCode, LitError> {
-    let Some(command) = arguments.first().map(String::as_str) else {
+    let cli = match Cli::try_parse_from(&arguments) {
+        Ok(cli) => cli,
+        Err(err) => {
+            if err.kind() == clap::error::ErrorKind::DisplayHelp
+                || err.kind() == clap::error::ErrorKind::DisplayVersion
+            {
+                print!("{err}");
+                return Ok(ExitCode::SUCCESS);
+            }
+            let msg = err.to_string();
+            let formatted = if err.kind() == clap::error::ErrorKind::InvalidSubcommand {
+                format!("unknown command\n\n{msg}")
+            } else {
+                msg
+            };
+            return Err(LitError::from_diagnostic(Diagnostic::without_location(
+                Severity::Error,
+                DiagnosticCode::InvalidArguments,
+                formatted,
+            )));
+        }
+    };
+
+    if cli.list_warnings {
+        print_warnings_list();
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    if cli.list_diagnostics {
+        print_diagnostics_list();
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let Some(command) = cli.command else {
         return Err(usage_error("missing command"));
     };
 
     match command {
-        "check" => {
-            let (path, deny_warnings) = parse_check_arguments(&arguments[1..])?;
-            let source = read_source(&path)?;
-            let document = parse_document(&path, &source)?;
+        Commands::Check(args) => {
+            let source = read_source(&args.path)?;
+            let document = parse_document(&args.path, &source)?;
             let report = validate_document(&document)?;
-            if deny_warnings && !report.warnings.is_empty() {
+            if args.deny_warnings && !report.warnings.is_empty() {
                 return Err(warnings_as_errors(&report.warnings));
             }
             print_warnings(&report.warnings);
             Ok(ExitCode::SUCCESS)
         }
-        "emit" => {
-            let args = parse_emit_arguments(&arguments[1..])?;
+        Commands::Emit(args) => {
             let source = read_source(&args.path)?;
             let document = parse_document(&args.path, &source)?;
 
@@ -78,12 +187,12 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, LitError> {
                     let filename = format!("{}{}", stem, output.suffix);
                     let out_path = if let Some(dir) = parent {
                         if dir.as_os_str().is_empty() {
-                            std::path::PathBuf::from(&filename)
+                            PathBuf::from(&filename)
                         } else {
                             dir.join(&filename)
                         }
                     } else {
-                        std::path::PathBuf::from(&filename)
+                        PathBuf::from(&filename)
                     };
                     fs::write(&out_path, &output.source).map_err(|error| {
                         LitError::from_diagnostic(Diagnostic::without_location(
@@ -124,82 +233,28 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, LitError> {
                 Ok(ExitCode::SUCCESS)
             }
         }
-        "help" | "--help" | "-h" => {
-            println!("{}", usage());
-            Ok(ExitCode::SUCCESS)
-        }
-        _ => Err(usage_error(&format!("unknown command `{command}`"))),
     }
 }
 
-fn parse_check_arguments(arguments: &[String]) -> Result<(String, bool), LitError> {
-    let Some(path) = arguments.first().cloned() else {
-        return Err(usage_error("usage: mdlit check FILE [--deny-warnings]"));
-    };
-    let mut deny_warnings = false;
-    for option in &arguments[1..] {
-        if option == "--deny-warnings" && !deny_warnings {
-            deny_warnings = true;
+fn print_warnings_list() {
+    println!("Warning diagnostic codes:");
+    for code in DiagnosticCode::ALL {
+        if code.is_warning_by_default() {
+            println!("  {}: {}", code.as_str(), code.description());
+        }
+    }
+}
+
+fn print_diagnostics_list() {
+    println!("Diagnostic codes:");
+    for code in DiagnosticCode::ALL {
+        let severity = if code.is_warning_by_default() {
+            "warning"
         } else {
-            return Err(usage_error(&format!(
-                "unknown or repeated option `{option}`"
-            )));
-        }
+            "error"
+        };
+        println!("  {} [{severity}]: {}", code.as_str(), code.description());
     }
-    Ok((path, deny_warnings))
-}
-
-struct EmitArguments {
-    path: String,
-    output: Option<String>,
-    deny_warnings: bool,
-}
-
-fn parse_emit_arguments(arguments: &[String]) -> Result<EmitArguments, LitError> {
-    let Some(path) = arguments.first().cloned() else {
-        return Err(usage_error(
-            "usage: mdlit emit FILE [-o [BASENAME]] [--deny-warnings]",
-        ));
-    };
-    let mut output: Option<String> = None;
-    let mut output_set = false;
-    let mut deny_warnings = false;
-    let mut index = 1;
-    while index < arguments.len() {
-        match arguments[index].as_str() {
-            "-o" => {
-                if output_set {
-                    return Err(usage_error("-o may be supplied only once"));
-                }
-                output_set = true;
-                // -o may optionally take a value (the next arg, if it doesn't start with -)
-                if index + 1 < arguments.len() && !arguments[index + 1].starts_with('-') {
-                    output = Some(arguments[index + 1].clone());
-                    index += 2;
-                } else {
-                    // -o with no value: use the markdown file stem
-                    output = Some(String::new());
-                    index += 1;
-                }
-            }
-            "--deny-warnings" => {
-                if deny_warnings {
-                    return Err(usage_error("--deny-warnings may be supplied only once"));
-                }
-                deny_warnings = true;
-                index += 1;
-            }
-            option if option.starts_with('-') => {
-                return Err(usage_error(&format!("unknown option `{option}`")));
-            }
-            _ => return Err(usage_error("unexpected positional argument after FILE")),
-        }
-    }
-    Ok(EmitArguments {
-        path,
-        output,
-        deny_warnings,
-    })
 }
 
 fn warnings_as_errors(warnings: &[Diagnostic]) -> LitError {

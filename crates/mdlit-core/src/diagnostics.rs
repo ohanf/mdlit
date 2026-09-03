@@ -59,6 +59,26 @@ pub enum DiagnosticCode {
 }
 
 impl DiagnosticCode {
+    pub const ALL: &'static [DiagnosticCode] = &[
+        Self::MalformedDeclaration,
+        Self::MalformedReference,
+        Self::DuplicateId,
+        Self::DuplicateRoot,
+        Self::MissingExtensionBase,
+        Self::RoleConflict,
+        Self::MissingReference,
+        Self::LanguageMismatch,
+        Self::Cycle,
+        Self::NoOutput,
+        Self::OnceMultipleUse,
+        Self::UnsupportedLanguage,
+        Self::InvalidArguments,
+        Self::Io,
+        Self::Execution,
+        Self::MultipleOutputs,
+        Self::UnknownMetadataField,
+    ];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::MalformedDeclaration => "MDLIT001",
@@ -79,6 +99,36 @@ impl DiagnosticCode {
             Self::MultipleOutputs => "MDLIT016",
             Self::UnknownMetadataField => "MDLIT017",
         }
+    }
+
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::MalformedDeclaration => "malformed code block declaration or metadata syntax",
+            Self::MalformedReference => "malformed macro reference syntax",
+            Self::DuplicateId => "duplicate block ID within the same language",
+            Self::DuplicateRoot => {
+                "multiple root declarations within the same language or neutral scope"
+            }
+            Self::MissingExtensionBase => "extension block without a preceding base declaration",
+            Self::RoleConflict => "conflict between normal and include-once block roles",
+            Self::MissingReference => "reference to an undefined block ID",
+            Self::LanguageMismatch => "cross-language reference in language-specific block",
+            Self::Cycle => "cyclical macro dependency chain",
+            Self::NoOutput => "document contains no named blocks to emit",
+            Self::OnceMultipleUse => {
+                "include-once macro referenced more than once in an output closure"
+            }
+            Self::UnsupportedLanguage => "unsupported language tag fallback",
+            Self::InvalidArguments => "invalid command-line arguments or options",
+            Self::Io => "file I/O failure",
+            Self::Execution => "code execution error",
+            Self::MultipleOutputs => "multiple language outputs inferred without -o destination",
+            Self::UnknownMetadataField => "unknown field in inline TOML declaration",
+        }
+    }
+
+    pub const fn is_warning_by_default(self) -> bool {
+        matches!(self, Self::UnsupportedLanguage | Self::UnknownMetadataField)
     }
 }
 

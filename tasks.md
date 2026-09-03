@@ -22,18 +22,14 @@ shorter and should be split again after the core emitter is working.
 
 ## Current baseline
 
-The original local resolver, Python CLI, `run` convenience command, PyO3 module, and
-opt-in pytest integration through Phase 3 are implemented. `README.md` is authoritative
-for that current interface, including explicit `--language` selection. `run` is a
-legacy compatibility command slated for removal when the language-neutral output
-contract lands. The inferred multi-language output, inline-TOML metadata, fallback
-suffixes, diagnostic-span switch, and inspection artifacts in `plan.md` are planned
-changes until their tasks are marked complete.
+The language-neutral output planning, multi-language `-o` support, single-language
+inference, removal of `--language`, removal of legacy `run` (Tasks 18–21), and extended
+inline-TOML metadata with separator support and unknown-field warnings (Task 24) are
+fully implemented, tested, and documented in `README.md`.
 
-**Next:** implement language-neutral output planning (`plan.md` §2 "Roots, language
-inference, and complete-file emission" and §5 "CLI scope"). The core resolver is already
-language-agnostic; the only gate is `require_python_language` in the CLI. The sequence
-below adds fixtures first, then the core API, then removes `--language` and `run`.
+**Next:** implement CLI ergonomic modernization and self-documentation with `clap`
+(Task 22), configurable ASCII diagnostics (Task 23), inspection artifacts (Task 25), and
+workspace metadata unification & publishing readiness (Task 26).
 
 ## Phase 1 — Basic check/emit vertical slice
 
@@ -395,20 +391,24 @@ workflow.
 
 **Done when:** `mdlit run` produces "unknown command" and all tests pass.
 
-### 22. Make diagnostics configurable
+### 22. Adopt `clap` for CLI management and add diagnostic discovery
+
+- [x] Add `clap = { version = "4", features = ["derive"] }` to `crates/mdlit-cli/Cargo.toml`.
+- [x] Model CLI structure using derive macros: `check` and `emit` subcommands, `-o [BASENAME]`,
+  and `--deny-warnings`.
+- [x] Implement short `-h` (concise synopsis) and long `--help` (full descriptions and
+  workflow examples).
+- [x] Implement top-level `--list-warnings` / `--list-diagnostics` flag that prints the
+  diagnostic code dictionary (`MDLIT001`–`MDLIT017`) and exits with 0.
+- [x] Ensure all CLI integration tests pass with zero behavior regressions.
+
+### 23. Make diagnostics configurable
 
 - [ ] Render default clippy-like ASCII excerpts with primary and related spans.
 - [ ] Add boolean `diagnostic_spans` configuration and CLI `--no-diagnostic-spans`; the
   concise mode must retain codes, messages, paths, line/column locations, and notes.
 - [ ] Snapshot representative parse, graph, warning, output-planning, and CLI failures
   in both verbosity modes.
-
-### 23. Add optional inspection artifacts
-
-- [ ] Choose source-native visible-ID conventions or document the standard-GFM limit.
-- [ ] Add opt-in index/TOC output listing IDs, languages, roles, locations, and source
-  links without rewriting Markdown.
-- [ ] Add opt-in Mermaid and DOT graph output with stable node IDs and reachability.
 
 ### 24. Add extended inline-TOML metadata
 
@@ -419,6 +419,26 @@ workflow.
 - [x] Apply each extension separator between aggregated pieces before reference
   expansion, with exact-output tests.
 
+### 25. Add optional inspection artifacts
+
+- [ ] Choose source-native visible-ID conventions or document the standard-GFM limit.
+- [ ] Add opt-in index/TOC output listing IDs, languages, roles, locations, and source
+  links without rewriting Markdown.
+- [ ] Add opt-in Mermaid and DOT graph output with stable node IDs and reachability.
+
+### 26. Unify workspace metadata and configure packaging & release
+
+- [ ] Define root `[workspace.package]` in `Cargo.toml` (`version`, `edition`, `license`,
+  `repository`, `homepage`, `authors`, `readme`).
+- [ ] Inherit workspace package fields across `crates/mdlit-core`, `crates/mdlit-cli`, and
+  `crates/mdlit-python`.
+- [ ] Add explicit version constraints to inter-crate path dependencies (`mdlit-core = { version = "...", path = "..." }`).
+- [ ] Set `publish = false` on `crates/mdlit-python`.
+- [ ] Add root `LICENSE` file and ensure crate packaging includes required assets.
+- [ ] Validate dry-run packaging with `cargo publish --dry-run` for `mdlit-core` and `mdlit-cli`.
+- [ ] Set up GitHub Actions CI/CD release workflow for crates.io and PyPI multi-platform
+  wheels via `maturin-action` and Trusted Publishing.
+
 **Phase 4 exit condition:** the README describes only shipped behavior, while the
 new metadata, inferred-output, diagnostics, and inspection contracts are fixture-backed
 and reflected accurately in `plan.md`.
@@ -428,14 +448,14 @@ and reflected accurately in `plan.md`.
 Keep these tasks intentionally high-level. Split them after the inferred-output and
 Python workflows expose real shared requirements.
 
-### 25. Cross-file references
+### 27. Cross-file references
 
 - [ ] Specify and fixture `#{file-name}@{foreign-id}`.
 - [ ] Define relative-path resolution, quoting, path safety, language matching, cache
   scope, and cross-file cycle diagnostics.
 - [ ] Extend the dependency graph across documents without changing local syntax.
 
-### 26. Add backend consumers when justified
+### 28. Add backend consumers when justified
 
 - [ ] Add another materialization or execution consumer only when a real workflow
   requires it; do not make a specific language backend a product prerequisite.
@@ -443,7 +463,7 @@ Python workflows expose real shared requirements.
   or reference model.
 - [ ] Resolve consumer-specific source-location issues in the integration layer.
 
-### 27. Native build-system integration
+### 29. Native build-system integration
 
 - [ ] Provide a native build-system adapter (for this repository, likely `build.rs` and
   `OUT_DIR`) that watches Markdown inputs.
@@ -451,7 +471,7 @@ Python workflows expose real shared requirements.
 - [ ] Add end-to-end build tests and rerun behavior before considering a project-specific
   subcommand.
 
-### 28. Dogfood the native build path
+### 30. Dogfood the native build path
 
 - [ ] Move the Rust source for the PyO3 Python bindings into Markdown blocks as the
   first concrete consumer, if the native build path remains Cargo-based.
@@ -460,7 +480,7 @@ Python workflows expose real shared requirements.
 - [ ] Run package and pytest tests against the dogfooded bindings and retain useful
   Markdown source locations.
 
-### 29. Hardening and release work
+### 31. Hardening and production maintenance
 
 - [ ] Add performance measurements for large documents and deeply recursive graphs.
 - [ ] Add fuzz/property tests for declaration and reference parsing where useful.

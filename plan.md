@@ -432,6 +432,22 @@ A Python-first shorthand may make `mdlit docs/example.md` equivalent to `emit` f
 single-language document. Do not add project-wide discovery, dependency installation,
 caching, or watch mode to this first CLI slice.
 
+### Command-line parsing and `clap` adoption
+
+The CLI will adopt the `clap` crate (using its `derive` API) to replace manual argument
+parsing. This formalizes subcommands, argument validation, and flag handling while
+keeping `mdlit-cli` isolated from `mdlit-core`.
+
+Key design choices:
+- Subcommands: `check`, `emit`, and upcoming `index`/`graph`.
+- Options: `-o` (optional value), `--deny-warnings`, `--no-diagnostic-spans`.
+- Multi-tier help: concise quick-reference usage on `-h`, and comprehensive documentation
+  with examples and pipe patterns on `--help`.
+- Self-documentation: top-level `--list-warnings` (and `--list-diagnostics`) flag that
+  enumerates all diagnostic codes (`MDLIT001` through `MDLIT017`), their default severities,
+  whether they are denied under `--deny-warnings`, and concise human-readable descriptions,
+  exiting with status 0.
+
 ### Later inspection output
 
 Add opt-in CLI flags after the resolver is stable, for example `--index <FILE>` and
@@ -513,7 +529,43 @@ real consumer needs one.
 Do not commit generated source to the Markdown project by default. A build script must
 emit rerun directives for every Markdown input and relevant configuration.
 
-## 8. Execution phases
+## 8. Packaging, workspace metadata, and release distribution
+
+To prepare the crates and Python wheel for public release, build metadata and publishing
+workflows must be consolidated.
+
+### Workspace metadata unification
+
+The root `Cargo.toml` manages shared metadata across the repository:
+- `[workspace.package]` defines canonical `version`, `edition`, `license`, `authors`,
+  `repository`, `homepage`, and `readme`.
+- Member crates (`mdlit-core`, `mdlit-cli`) inherit fields via `<field>.workspace = true`.
+- Inter-crate dependencies must explicitly declare versions alongside relative paths (e.g.
+  `mdlit-core = { version = "0.1.0", path = "../mdlit-core" }`) to satisfy crates.io
+  publishing requirements.
+- The internal PyO3 bridge crate (`crates/mdlit-python`) is marked `publish = false` to
+  prevent inadvertent standalone publishing to crates.io.
+
+### Registry publishing pipeline
+
+1. **crates.io:**
+   - Dry-run verification: `cargo publish --dry-run -p mdlit-core` and `cargo publish --dry-run -p mdlit-cli`.
+   - Sequential release: `mdlit-core` is published first to crates.io; once indexed,
+     `mdlit-cli` is published.
+   - Public documentation on `docs.rs` is generated automatically from `mdlit-core`
+     crate-level documentation.
+
+2. **PyPI (`pytest-mdlit`):**
+   - Built and distributed as binary wheels via `maturin` and `maturin-action` in GitHub Actions.
+   - Target matrix covers:
+     - Linux x86_64 and aarch64 (`manylinux_2_28` / `musllinux`).
+     - macOS x86_64 and arm64.
+     - Windows x86_64.
+     - Source distribution (`sdist` tarball).
+   - Publishing uses PyPI's OpenID Connect (OIDC) Trusted Publishing for automated,
+     tokenless releases triggered by release tags.
+
+## 9. Execution phases
 
 ### Phase 0 — Freeze the small language contract
 
@@ -655,7 +707,7 @@ manual generation step or checked-in generated files.
 **Exit condition:** the Python bindings are a real consumer of the Markdown-backed native
 build path, with no checked-in generated binding source required.
 
-## 9. Acceptance criteria
+## 10. Acceptance criteria
 
 The MVP is complete when:
 
@@ -685,7 +737,7 @@ The MVP is complete when:
 Pytest and Cargo support are post-MVP milestones, not prerequisites for proving the
 Markdown/block model.
 
-## 10. Main risks
+## 11. Main risks
 
 - **Reference syntax collision:** Python decorators are the clearest reason to keep
   braced, full-line references in v1.
