@@ -112,8 +112,8 @@ authors are responsible for making the resulting stream render or execute correc
 - Extensions use the same ID as their base, set `append = true`, and are concatenated
   in source order. Their language and include-once role must match the base. A plain
   duplicate ID, missing extension base, root extension, invalid `sep`, or conflicting
-  role is an error. Unknown TOML fields are reserved for future versions and are an
-  error in v1.
+  role is an error. Unknown TOML fields emit a warning (`MDLIT017`) and are denied when
+  `--deny-warnings` is enabled.
 - `$[*]` marks the optional root block; in the verbose form, `{ id = "*" }` has the
   same meaning. Allow at most one language-specific root per language and at most one
   language-neutral root; reject ambiguous combinations. The root marker is not a
@@ -296,7 +296,7 @@ small and predictable.
 | Cross-language references | Reject them in language-specific blocks. Permit them only through the language-neutral aggregate root. |
 | Literal reference-like text | Define and test an escape before allowing reference-like text in executable blocks; do not silently rewrite it. |
 | Cross-file references | Reserve `#{file-name}@{foreign-id}` as a possible future full-line macro syntax. Define path, quoting, language, and cycle rules before implementing it. |
-| Info-string attributes | Preserve raw info and spans; parse only the language, root marker, compact declaration, or supported inline TOML metadata. Unknown TOML fields are errors in v1. |
+| Info-string attributes | Preserve raw info and spans; parse only the language, root marker, compact declaration, or supported inline TOML metadata. Unknown TOML fields warn and fail under `--deny-warnings`. |
 | Rendered block IDs | Keep standard GFM rendering unmodified. Evaluate a source-native visible label/heading convention and document the limitation that arbitrary fence metadata is not automatically displayed by all Markdown clients. |
 | Index/TOC output | Later opt-in CLI output should list IDs, languages, and source locations with links back to the Markdown source; it must never rewrite the canonical document. |
 | Graph output | Later opt-in Mermaid or DOT output should use the validated reference graph for inspection/debugging, with stable node IDs and source locations. |

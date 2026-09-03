@@ -307,7 +307,7 @@ impl<'a> Graph<'a> {
     }
 
     fn validate_all(&self) -> Result<ValidationReport, LitError> {
-        let mut warnings = Vec::new();
+        let mut warnings = self.document.warnings.clone();
         let mut errors = self.validate_once_references();
 
         for language in self.languages() {
@@ -393,10 +393,10 @@ impl<'a> Graph<'a> {
             source.push_str(&expanded);
         }
 
-        Ok(Resolution {
-            source,
-            warnings: plan.warnings,
-        })
+        let mut warnings = self.document.warnings.clone();
+        warnings.extend(plan.warnings);
+
+        Ok(Resolution { source, warnings })
     }
 
     fn languages(&self) -> BTreeSet<String> {
@@ -724,7 +724,12 @@ impl<'a> Graph<'a> {
 
         state.stack.push(group_index);
         let mut output = String::new();
-        for physical_index in &self.blocks[group_index].pieces {
+        for (piece_index, physical_index) in self.blocks[group_index].pieces.iter().enumerate() {
+            if piece_index > 0 {
+                if let Some(ref sep) = self.document.blocks[*physical_index].sep {
+                    output.push_str(sep);
+                }
+            }
             output.push_str(&self.expand_physical(*physical_index, state)?);
         }
         state.stack.pop();
@@ -1202,5 +1207,84 @@ mod tests {
         assert_eq!(super::language_suffix("typescript"), ".ts");
         assert_eq!(super::language_suffix("lua"), ".lua");
         assert_eq!(super::language_suffix("unknown"), ".unknown");
+    }
+
+    #[test]
+    fn supports_inline_toml_declarations_and_separators() {
+        let source = r#"
+```python { id = "imports", once = true }
+import sys
+```
+
+```python { id = "main" }
+@{imports}
+def main():
+    pass
+```
+
+```python { id = "main", append = true, sep = "\n\n" }
+if __name__ == '__main__':
+    main()
+```
+"#;
+        let resolution = emit(source, "python");
+        assert_eq!(
+            resolution.source,
+            "import sys\ndef main():\n    pass\n\n\nif __name__ == '__main__':\n    main()\n"
+        );
+    }
+
+    #[test]
+    fn supports_mixed_compact_and_toml_markup() {
+        let source = r#"
+```python $header
+# Header piece
+```
+
+```python { id = "content" }
+@{header}
+base
+```
+
+```python $content+
+appended_compact
+```
+
+```python { id = "content", append = true, sep = "\n# separator\n" }
+appended_toml
+```
+
+```python { id = "*" }
+@{content}
+```
+"#;
+        let resolution = emit(source, "python");
+        assert_eq!(
+            resolution.source,
+            "# Header piece\nbase\nappended_compact\n\n# separator\nappended_toml\n"
+        );
+    }
+
+    #[test]
+    fn supports_chained_and_custom_separators() {
+        let source = r#"
+```python { id = "chain" }
+part1
+```
+
+```python { id = "chain", append = true, sep = "\n\n" }
+part2
+```
+
+```python { id = "chain", append = true }
+part3
+```
+
+```python { id = "chain", append = true, sep = "\n---\n" }
+part4
+```
+"#;
+        let resolution = emit(source, "python");
+        assert_eq!(resolution.source, "part1\n\n\npart2\npart3\n\n---\npart4\n");
     }
 }

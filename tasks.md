@@ -412,11 +412,11 @@ workflow.
 
 ### 24. Add extended inline-TOML metadata
 
-- [ ] Add valid/invalid fixtures for required string `id`, `append`, `once`, and `sep`.
-- [ ] Parse standard TOML string escapes and reject unknown fields, invalid types,
-  malformed tables, empty IDs, invalid separators, and role conflicts.
-- [ ] Preserve compact `$id`, `$[id]`, and `+` shorthand as equivalent simple forms.
-- [ ] Apply each extension separator between aggregated pieces before reference
+- [x] Add valid/invalid fixtures for required string `id`, `append`, `once`, and `sep`.
+- [x] Parse standard TOML string escapes, warn on unknown fields, and reject invalid
+  types, malformed tables, empty IDs, invalid separators, and role conflicts.
+- [x] Preserve compact `$id`, `$[id]`, and `+` shorthand as equivalent simple forms.
+- [x] Apply each extension separator between aggregated pieces before reference
   expansion, with exact-output tests.
 
 **Phase 4 exit condition:** the README describes only shipped behavior, while the

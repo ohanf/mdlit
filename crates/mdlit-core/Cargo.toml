@@ -7,3 +7,4 @@ description = "Markdown block parsing and source materialization for mdlit"
 
 [dependencies]
 pulldown-cmark = "0.13"
+toml = "0.8"

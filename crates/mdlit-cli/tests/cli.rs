@@ -504,3 +504,123 @@ fn mixed_roots_python_emits_with_warning() {
 
     let _ = std::fs::remove_dir_all(&temp);
 }
+
+#[test]
+fn toml_metadata_fixture_has_golden_output() {
+    let output = binary()
+        .args([
+            "emit",
+            fixture_document("toml-metadata.md").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        output.stdout,
+        std::fs::read(fixture_expected("toml-metadata.py")).expect("read fixture")
+    );
+}
+
+#[test]
+fn invalid_toml_fixtures_are_rejected() {
+    for document in [
+        "toml-missing-id",
+        "toml-sep-without-append",
+        "toml-root-extension",
+    ] {
+        let output = binary()
+            .args([
+                "check",
+                fixture_document(&format!("{document}.md"))
+                    .to_str()
+                    .unwrap(),
+            ])
+            .output()
+            .expect("run mdlit");
+
+        assert!(!output.status.success(), "{document} should fail");
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("MDLIT001"),
+            "{document} should report MDLIT001, got: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn unknown_toml_fields_warn_and_fail_when_denied() {
+    // Normal emit succeeds with warning on stderr
+    let output = binary()
+        .args([
+            "emit",
+            fixture_document("toml-unknown-field.md").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        std::fs::read(fixture_expected("toml-unknown-field.py")).expect("read fixture")
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("warning[MDLIT017]"),
+        "expected MDLIT017 warning, got: {stderr}"
+    );
+
+    // With --deny-warnings, check fails
+    let denied_check = binary()
+        .args([
+            "check",
+            fixture_document("toml-unknown-field.md").to_str().unwrap(),
+            "--deny-warnings",
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(!denied_check.status.success());
+    assert!(denied_check.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&denied_check.stderr).contains("warning denied"));
+
+    // With --deny-warnings, emit fails without stdout
+    let denied_emit = binary()
+        .args([
+            "emit",
+            fixture_document("toml-unknown-field.md").to_str().unwrap(),
+            "--deny-warnings",
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(!denied_emit.status.success());
+    assert!(denied_emit.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&denied_emit.stderr).contains("warning denied"));
+}
+
+#[test]
+fn mixed_markup_fixture_has_golden_output() {
+    let output = binary()
+        .args([
+            "emit",
+            fixture_document("mixed-markup.md").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        output.stdout,
+        std::fs::read(fixture_expected("mixed-markup.py")).expect("read fixture")
+    );
+}

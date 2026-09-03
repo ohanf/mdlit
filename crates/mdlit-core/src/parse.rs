@@ -41,6 +41,7 @@ pub struct Block {
     pub id: Option<String>,
     pub role: BlockRole,
     pub extension: bool,
+    pub sep: Option<String>,
     pub body: String,
     pub span: Span,
     pub body_span: Span,
@@ -52,6 +53,7 @@ pub struct Block {
 pub struct Document {
     pub path: String,
     pub blocks: Vec<Block>,
+    pub warnings: Vec<Diagnostic>,
 }
 
 impl Document {
@@ -65,6 +67,7 @@ struct Declaration {
     id: Option<String>,
     role: BlockRole,
     extension: bool,
+    sep: Option<String>,
 }
 
 struct PendingBlock {
@@ -84,6 +87,7 @@ pub fn parse_document(path: impl Into<String>, source: &str) -> Result<Document,
     let path = path.into();
     let mut blocks = Vec::new();
     let mut diagnostics = Vec::new();
+    let mut warnings = Vec::new();
     let mut pending: Option<PendingBlock> = None;
 
     let mut options = Options::empty();
@@ -132,7 +136,7 @@ pub fn parse_document(path: impl Into<String>, source: &str) -> Result<Document,
                         .min(source.len());
                     let body_span = span_at(source, body_start, body_end.max(body_start));
 
-                    let (raw_language, language, declaration) =
+                    let (raw_language, language, declaration, decl_warnings) =
                         match parse_info(&block.info, &path, span) {
                             Ok(value) => value,
                             Err(diagnostic) => {
@@ -140,6 +144,7 @@ pub fn parse_document(path: impl Into<String>, source: &str) -> Result<Document,
                                 continue;
                             }
                         };
+                    warnings.extend(decl_warnings);
 
                     let references = if declaration.role != BlockRole::Unnamed {
                         match parse_references(&block.body, body_start, source, &path) {
@@ -160,6 +165,7 @@ pub fn parse_document(path: impl Into<String>, source: &str) -> Result<Document,
                         id: declaration.id,
                         role: declaration.role,
                         extension: declaration.extension,
+                        sep: declaration.sep,
                         body: block.body,
                         span,
                         body_span,
@@ -173,7 +179,11 @@ pub fn parse_document(path: impl Into<String>, source: &str) -> Result<Document,
     }
 
     if diagnostics.is_empty() {
-        Ok(Document { path, blocks })
+        Ok(Document {
+            path,
+            blocks,
+            warnings,
+        })
     } else {
         Err(LitError::new(diagnostics))
     }
@@ -192,8 +202,8 @@ fn parse_info(
     info: &str,
     path: &str,
     span: Span,
-) -> Result<(String, String, Declaration), Diagnostic> {
-    let trimmed = info.trim_start();
+) -> Result<(String, String, Declaration, Vec<Diagnostic>), Diagnostic> {
+    let trimmed = info.trim();
     if trimmed.is_empty() {
         return Ok((
             String::new(),
@@ -202,8 +212,57 @@ fn parse_info(
                 id: None,
                 role: BlockRole::Unnamed,
                 extension: false,
+                sep: None,
             },
+            Vec::new(),
         ));
+    }
+
+    if trimmed == "$[*]" || trimmed.starts_with("$[*]") {
+        let tail = trimmed.strip_prefix("$[*]").unwrap();
+        if tail.trim_start().starts_with('+') {
+            return Err(Diagnostic::error(
+                DiagnosticCode::MalformedDeclaration,
+                "root block cannot be extended",
+                path,
+                span,
+            ));
+        }
+        if !tail.trim().is_empty() {
+            return Err(Diagnostic::error(
+                DiagnosticCode::MalformedDeclaration,
+                "malformed root declaration; expected `$[*]`",
+                path,
+                span,
+            ));
+        }
+        return Ok((
+            String::new(),
+            String::new(),
+            Declaration {
+                id: None,
+                role: BlockRole::Root,
+                extension: false,
+                sep: None,
+            },
+            Vec::new(),
+        ));
+    }
+
+    if trimmed.starts_with('{') {
+        let (declaration, warnings) =
+            parse_toml_declaration(trimmed, path, span).map_err(|message| {
+                Diagnostic::error(DiagnosticCode::MalformedDeclaration, message, path, span)
+            })?;
+        if declaration.role != BlockRole::Root {
+            return Err(Diagnostic::error(
+                DiagnosticCode::MalformedDeclaration,
+                "named block declaration requires a language",
+                path,
+                span,
+            ));
+        }
+        return Ok((String::new(), String::new(), declaration, warnings));
     }
 
     let language_end = trimmed
@@ -213,10 +272,9 @@ fn parse_info(
         .unwrap_or(trimmed.len());
     let raw_language = trimmed[..language_end].to_string();
     let language = canonical_language(&raw_language);
-    let rest = &trimmed[language_end..];
-    let declaration_text = rest.trim_start();
+    let rest = trimmed[language_end..].trim_start();
 
-    if !declaration_text.starts_with('$') {
+    if rest.is_empty() {
         return Ok((
             raw_language,
             language,
@@ -224,15 +282,148 @@ fn parse_info(
                 id: None,
                 role: BlockRole::Unnamed,
                 extension: false,
+                sep: None,
             },
+            Vec::new(),
         ));
     }
 
-    let declaration = parse_declaration(declaration_text).map_err(|message| {
-        Diagnostic::error(DiagnosticCode::MalformedDeclaration, message, path, span)
-    })?;
+    if rest.starts_with('{') {
+        let (declaration, warnings) =
+            parse_toml_declaration(rest, path, span).map_err(|message| {
+                Diagnostic::error(DiagnosticCode::MalformedDeclaration, message, path, span)
+            })?;
+        return Ok((raw_language, language, declaration, warnings));
+    }
 
-    Ok((raw_language, language, declaration))
+    if rest.starts_with('$') {
+        let declaration = parse_declaration(rest).map_err(|message| {
+            Diagnostic::error(DiagnosticCode::MalformedDeclaration, message, path, span)
+        })?;
+        return Ok((raw_language, language, declaration, Vec::new()));
+    }
+
+    Ok((
+        raw_language,
+        language,
+        Declaration {
+            id: None,
+            role: BlockRole::Unnamed,
+            extension: false,
+            sep: None,
+        },
+        Vec::new(),
+    ))
+}
+
+fn parse_toml_declaration(
+    text: &str,
+    path: &str,
+    span: Span,
+) -> Result<(Declaration, Vec<Diagnostic>), String> {
+    debug_assert!(text.starts_with('{'));
+
+    let toml_doc = format!("decl = {text}");
+    let parsed: toml::Value = toml::from_str(&toml_doc)
+        .map_err(|err| format!("malformed inline TOML declaration: {err}"))?;
+
+    let table = parsed
+        .get("decl")
+        .and_then(toml::Value::as_table)
+        .ok_or_else(|| "malformed inline TOML declaration; expected inline table".to_string())?;
+
+    let mut warnings = Vec::new();
+    for key in table.keys() {
+        if !matches!(key.as_str(), "id" | "append" | "once" | "sep") {
+            warnings.push(Diagnostic::warning(
+                DiagnosticCode::UnknownMetadataField,
+                format!("unknown field `{key}` in inline TOML declaration"),
+                path,
+                span,
+            ));
+        }
+    }
+
+    let id_value = table
+        .get("id")
+        .ok_or_else(|| "inline TOML declaration missing required field `id`".to_string())?;
+    let id_str = id_value
+        .as_str()
+        .ok_or_else(|| "field `id` must be a string".to_string())?
+        .trim();
+
+    if id_str.is_empty() {
+        return Err("block declaration has an empty ID".to_string());
+    }
+
+    let append = if let Some(append_value) = table.get("append") {
+        append_value
+            .as_bool()
+            .ok_or_else(|| "field `append` must be a boolean".to_string())?
+    } else {
+        false
+    };
+
+    let once = if let Some(once_value) = table.get("once") {
+        once_value
+            .as_bool()
+            .ok_or_else(|| "field `once` must be a boolean".to_string())?
+    } else {
+        false
+    };
+
+    let sep = if let Some(sep_value) = table.get("sep") {
+        let sep_str = sep_value
+            .as_str()
+            .ok_or_else(|| "field `sep` must be a string".to_string())?;
+        if !append {
+            return Err("field `sep` requires `append = true`".to_string());
+        }
+        Some(sep_str.to_string())
+    } else {
+        None
+    };
+
+    if id_str == "*" {
+        if append {
+            return Err("root block cannot be extended".to_string());
+        }
+        if once {
+            return Err("root block cannot be configured with `once`".to_string());
+        }
+        if sep.is_some() {
+            return Err("root block cannot be configured with `sep`".to_string());
+        }
+        return Ok((
+            Declaration {
+                id: None,
+                role: BlockRole::Root,
+                extension: false,
+                sep: None,
+            },
+            warnings,
+        ));
+    }
+
+    if id_str.starts_with('$') {
+        return Err("inline TOML `id` must not include leading `$` marker".to_string());
+    }
+
+    let role = if once {
+        BlockRole::Once
+    } else {
+        BlockRole::Normal
+    };
+
+    Ok((
+        Declaration {
+            id: Some(id_str.to_string()),
+            role,
+            extension: append,
+            sep,
+        },
+        warnings,
+    ))
 }
 
 fn parse_declaration(text: &str) -> Result<Declaration, String> {
@@ -251,6 +442,7 @@ fn parse_declaration(text: &str) -> Result<Declaration, String> {
             id: None,
             role: BlockRole::Root,
             extension: false,
+            sep: None,
         });
     }
 
@@ -276,6 +468,7 @@ fn parse_declaration(text: &str) -> Result<Declaration, String> {
             id: Some(id.to_string()),
             role: BlockRole::Once,
             extension,
+            sep: None,
         });
     }
 
@@ -301,6 +494,7 @@ fn parse_declaration(text: &str) -> Result<Declaration, String> {
             id: Some(id.to_string()),
             role: BlockRole::Normal,
             extension,
+            sep: None,
         });
     }
 
@@ -332,6 +526,7 @@ fn parse_declaration(text: &str) -> Result<Declaration, String> {
         id: Some(id),
         role: BlockRole::Normal,
         extension,
+        sep: None,
     })
 }
 
@@ -565,6 +760,128 @@ mod tests {
         assert_eq!(
             reference.unwrap_err().diagnostics()[0].code,
             DiagnosticCode::MalformedReference
+        );
+    }
+
+    #[test]
+    fn parses_inline_toml_metadata() {
+        let document = parse(
+            r#"
+```python { id = "imports", once = true }
+import math
+```
+
+```python { id = "tests" }
+@{imports}
+```
+
+```python { id = "tests", append = true, sep = "\n\n" }
+def test_add(): pass
+```
+
+```python { id = "*" }
+@{tests}
+```
+
+```{ id = "*" }
+@{tests}
+```
+"#,
+        );
+        assert_eq!(document.blocks.len(), 5);
+
+        // Block 0: imports, once = true
+        assert_eq!(document.blocks[0].id.as_deref(), Some("imports"));
+        assert_eq!(document.blocks[0].role, BlockRole::Once);
+        assert!(!document.blocks[0].extension);
+        assert_eq!(document.blocks[0].sep, None);
+
+        // Block 1: tests, Normal
+        assert_eq!(document.blocks[1].id.as_deref(), Some("tests"));
+        assert_eq!(document.blocks[1].role, BlockRole::Normal);
+        assert!(!document.blocks[1].extension);
+
+        // Block 2: tests, append = true, sep = "\n\n"
+        assert_eq!(document.blocks[2].id.as_deref(), Some("tests"));
+        assert_eq!(document.blocks[2].role, BlockRole::Normal);
+        assert!(document.blocks[2].extension);
+        assert_eq!(document.blocks[2].sep.as_deref(), Some("\n\n"));
+
+        // Block 3: language-specific root { id = "*" }
+        assert_eq!(document.blocks[3].language, "python");
+        assert_eq!(document.blocks[3].role, BlockRole::Root);
+        assert_eq!(document.blocks[3].id, None);
+
+        // Block 4: language-neutral root ```{ id = "*" }
+        assert_eq!(document.blocks[4].language, "");
+        assert_eq!(document.blocks[4].role, BlockRole::Root);
+        assert_eq!(document.blocks[4].id, None);
+    }
+
+    #[test]
+    fn rejects_invalid_inline_toml_metadata() {
+        for (src, msg) in [
+            (
+                "```python { once = true }\n```\n",
+                "missing required field `id`",
+            ),
+            ("```python { id = 123 }\n```\n", "must be a string"),
+            ("```python { id = \"\" }\n```\n", "empty ID"),
+            (
+                "```python { id = \"foo\", append = \"yes\" }\n```\n",
+                "must be a boolean",
+            ),
+            (
+                "```python { id = \"foo\", once = 1 }\n```\n",
+                "must be a boolean",
+            ),
+            (
+                "```python { id = \"foo\", sep = 123 }\n```\n",
+                "must be a string",
+            ),
+            (
+                "```python { id = \"foo\", sep = \"\\n\" }\n```\n",
+                "requires `append = true`",
+            ),
+            (
+                "```python { id = \"*\", append = true }\n```\n",
+                "root block cannot be extended",
+            ),
+            (
+                "```python { id = \"*\", once = true }\n```\n",
+                "root block cannot be configured with `once`",
+            ),
+            (
+                "```{ id = \"foo\" }\n```\n",
+                "named block declaration requires a language",
+            ),
+            ("```python { id = \"foo\", }\n```\n", ""), // trailing comma in inline table is invalid in TOML 0.8
+        ] {
+            let res = parse_document("test.md", src);
+            assert!(res.is_err(), "expected error for: {src}");
+            let err = res.unwrap_err();
+            let diag = &err.diagnostics()[0];
+            assert_eq!(diag.code, DiagnosticCode::MalformedDeclaration);
+            if !msg.is_empty() {
+                assert!(diag.message.contains(msg), "for {src}: {}", diag.message);
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_metadata_fields_emit_warnings() {
+        let document = parse(
+            "```python { id = \"main\", custom_field = \"metadata\", author = \"Alice\" }\nprint('ok')\n```\n",
+        );
+        assert_eq!(document.blocks.len(), 1);
+        assert_eq!(document.warnings.len(), 2);
+        assert_eq!(
+            document.warnings[0].code,
+            DiagnosticCode::UnknownMetadataField
+        );
+        assert_eq!(
+            document.warnings[1].code,
+            DiagnosticCode::UnknownMetadataField
         );
     }
 }

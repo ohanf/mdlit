@@ -55,6 +55,7 @@ pub enum DiagnosticCode {
     Io,
     Execution,
     MultipleOutputs,
+    UnknownMetadataField,
 }
 
 impl DiagnosticCode {
@@ -76,6 +77,7 @@ impl DiagnosticCode {
             Self::Io => "MDLIT014",
             Self::Execution => "MDLIT015",
             Self::MultipleOutputs => "MDLIT016",
+            Self::UnknownMetadataField => "MDLIT017",
         }
     }
 }

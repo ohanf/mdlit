@@ -28,11 +28,12 @@ denied warnings never produce generated stdout.
 
 ## Local syntax
 
-The first info-string token is a language. A `$name` declaration makes a block
-referenceable; `@{name}` on a complete line expands it at that location.
+The first info-string token is a language. A `$name` declaration or `{ id = "name" }`
+inline TOML table makes a block referenceable; `@{name}` on a complete line expands it
+at that location.
 
 ````markdown
-```python $imports
+```python { id = "imports", once = true }
 from operator import add
 ```
 
@@ -40,14 +41,23 @@ from operator import add
 @{imports}
 print(add(2, 3))
 ```
+
+```python { id = "main", append = true, sep = "\n\n" }
+print("done")
+```
 ````
+
+Declarations support both compact shorthand and extended inline TOML tables:
+- **Compact**: `$name`, `${name with spaces}`, `$[name]` (include-once), `$name+` (append extension), and `$[*]` (explicit root).
+- **Extended TOML**: `{ id = "name", once = true, append = true, sep = "\n" }`, and `{ id = "*" }` (explicit root).
 
 Without `$[*]`, ordinary named blocks that no named block references are implicit
 output sections. A `$[*]` block is an explicit root and emits only its reachable
-closure, warning about named blocks outside that closure. `$[name]` declares an
-include-once block, and `$name+` / `${name}+` append source-order extension pieces to
-a base declaration. `check` validates all named blocks and references; `emit` applies
-include-once cardinality to its selected output closure.
+closure, warning about named blocks outside that closure. `$[name]` (or `once = true`)
+declares an include-once block, and `$name+` / `append = true` appends source-order
+extension pieces to a base declaration (with optional `sep` separator strings). `check`
+validates all named blocks and references; `emit` applies include-once cardinality to
+its selected output closure.
 
 Unnamed fenced blocks remain documentation/example code and are never emitted.
 
