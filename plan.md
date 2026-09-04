@@ -15,25 +15,39 @@ Initial deliverables:
 - CommonMark/GFM-compatible fenced-code parsing.
 - Named code blocks and deterministic dependency references between them.
 - Compact declarations plus extended inline-TOML block metadata.
-- A Rust CLI that validates documents and emits inferred language output to stdout or,
-  with `-o`, to language-suffixed files; unknown language tags warn and provide a
-  language-tag suffix instead of blocking materialization.
-- Clear, clippy-like diagnostics with source spans for errors and warnings, with a
-  configuration switch for concise output without verbose ASCII excerpts.
-- A root `Justfile` for formatting, checking, testing, linting, and CI commands.
-- Python as the first output language; execution can use a pipe to the user's existing
+- A Rust CLI powered by `clap` that validates documents, provides diagnostic
+  discovery (`--list-warnings`, `--list-diagnostics`), and emits inferred language output
+  to stdout or, with `-o`, to language-suffixed files; unknown language tags warn and
+  provide a language-tag suffix instead of blocking materialization.
+- Clear, clippy-like diagnostics powered by `codespan-reporting` with primary and
+  secondary source spans, contextual labels, terminal autodetection with Unicode box
+  drawing on interactive TTYs, clean plain-text output on pipes/redirects, and a
+  `--no-diagnostic-spans` configuration switch for concise single-line output.
+- A diagnostic explanation command (`mdlit explain <CODE>`) providing in-depth rationale,
+  erroneous examples, and remediation steps.
+- A root `Justfile` for formatting, checking, testing, linting, CI, and invalid fixture
+  demonstration (`show-invalid`).
+- Python as the first output language; execution uses a pipe to the user's existing
   Python environment.
-- A stable core API that a future PyO3/pytest integration can reuse.
+- A stable core API and PyO3/pytest plugin (`pytest-mdlit`) for collecting and running
+  tests directly from Markdown files.
 
 Later deliverables:
 
+- Document-level YAML frontmatter (`---`) for configuring default output targets, language
+  defaults, and document-level strictness without external configuration files.
 - Optional Markdown indexes/TOCs linking code chunks and IDs.
 - Optional Mermaid and DOT graph output for inspection and debugging.
-- A pytest plugin that collects tests from Markdown files.
-- Native build-system integration for project consumers (likely Cargo/`build.rs`).
+- Project-scale multi-file emission (`mdlit emit --project`) and directory tree
+  materialization, supported by an optional `mdlit.toml` project manifest.
+- Native build-system integrations for project consumers: Cargo `build.rs` for Rust, and
+  a `setuptools` / PEP 517 build extension for building and publishing Python wheels
+  directly from Markdown sources.
 - Dogfooding: migrate the Python bindings' Rust source to Markdown-backed native-build
   generation once that path is stable, without making a Rust language backend a separate
   product commitment.
+- Literate "Spec-as-Code" methodology and agent skills, merging spec-driven
+  development with executable implementations to eliminate spec rot.
 - Additional language backends without changing Markdown syntax or core graph
   semantics.
 
@@ -138,6 +152,33 @@ visible. Evaluate a source-native convention such as an adjacent visible heading
 HTML anchors can provide navigation but are not a visible label. If no convention works
 across GitHub, VS Code, and other target renderers, document that limitation and use the
 opt-in index/TOC as the portable ID view.
+
+### Document-level YAML frontmatter
+
+While code block declarations configure individual code pieces, whole-document
+settings belong at the document root. The harness supports standard YAML frontmatter
+enclosed by opening and closing `---` delimiter lines at byte offset 0:
+
+```yaml
+---
+title: Authentication Module Specification
+mdlit:
+  output: src/auth.py       # Default output path when invoked without -o
+  language: python          # Default fallback language for ambiguous roots
+  deny_warnings: true       # Treat warnings as hard errors for this document
+---
+```
+
+Key design principles:
+- **Zero tooling friction**: Standard Markdown and SSG tools (Pandoc, Jekyll, MkDocs,
+  VitePress, Astro, Quarto) already support YAML frontmatter natively.
+- **Namespacing**: `mdlit` configuration is nested under an `mdlit:` mapping key,
+  preventing collisions with author metadata (`title`, `description`, `date`).
+- **Eliminates separate configuration files**: For single-file and small multi-file
+  projects, specifying `mdlit.output` in frontmatter enables zero-argument `mdlit emit`
+  without requiring a dedicated `mdlit.toml` project manifest.
+- **Precedence**: Frontmatter is optional. CLI arguments (`-o`, `--deny-warnings`)
+  override frontmatter settings.
 
 ### References
 
@@ -303,8 +344,13 @@ small and predictable.
 | Markdown containers | Support fenced blocks in normal GFM containers only after parser fixtures establish correct source lines; otherwise report unsupported cases explicitly. |
 | Execution security | No sandbox in v1. Make execution explicit, inherit environment deliberately, and document that Markdown is executable code. |
 | Python dependencies | Use the active interpreter/environment; dependency management is not part of the harness. |
-| Diagnostic verbosity | Show clippy-like ASCII source excerpts by default. A boolean `diagnostic_spans` setting, with a CLI `--no-diagnostic-spans` override, disables excerpts while retaining codes and line/column locations. |
-| Failure locations | Give parse and graph errors precise Markdown locations and ASCII source spans by default. Defer traceback-to-Markdown mapping; retain enough source spans to add it later. |
+| Diagnostic verbosity | Render clippy-like source excerpts via `codespan-reporting` with primary carets and secondary labels; use colored Unicode box drawing on interactive TTYs with autodetection, plain text on pipes/redirects, and a `--no-diagnostic-spans` override for concise single-line output. |
+| Diagnostic explanation | Provide `mdlit explain <CODE>` to output in-depth documentation, erroneous examples, and resolution steps for any diagnostic code. |
+| Document configuration | Support optional `---` YAML frontmatter for document-level settings (`mdlit.output`, `mdlit.language`, `mdlit.deny_warnings`) before requiring external project manifests. |
+| Project-scale emission | Support directory tree emission (`mdlit emit --project`) to materialize complete multi-document packages, configured via frontmatter or an optional `mdlit.toml`. |
+| Python wheel packaging | Provide a `setuptools` / PEP 517 build extension allowing direct publication of Python wheels on PyPI from literate Markdown without checked-in `.py` files. |
+| Development methodology | Adopt a Literate "Spec-as-Code" methodology where formal specifications serve as tested implementations, supported by dedicated agent skills. |
+| Failure locations | Give parse and graph errors precise Markdown locations and rich source spans. Defer traceback-to-Markdown mapping; retain enough source spans to add it later. |
 
 The output boundary is explicit when `$[*]` is present and inferred when it is not.
 This permits recursive macro expansion without also emitting every dependency block as
@@ -359,26 +405,38 @@ owns process execution.
 
 ### Diagnostics
 
-Diagnostics should aim for clippy-like clarity while remaining readable without color.
-Verbose ASCII source excerpts are enabled by default. Provide a boolean
-`diagnostic_spans` configuration setting and a CLI `--no-diagnostic-spans` override;
-when disabled, retain the diagnostic code, message, path, line, column, and related
-locations but omit source excerpts and caret/tilde spans.
+Diagnostics aim for clippy-like clarity while remaining readable across environments.
+The diagnostic engine is built with `codespan-reporting`, providing:
 
-Every diagnostic should include, where available:
+- Unicode box-drawing characters (`┌─`, `│`, `·`, `╭─`, `╰─`) and colored carets on
+  interactive TTY terminals, autodetected via `std::io::stderr().is_terminal()`.
+- Clean ANSI-free plain text when stderr is redirected, piped to a file, or when
+  `NO_COLOR=1` is set in the environment.
+- Contextual primary labels at the caret site (e.g. `^^^^^^ ID re-declared here`,
+  `^^^^^^ referenced again here`, `^^^^^^ duplicate root declared here`).
+- Contextual secondary labels for related declaration or reference sites (e.g.
+  `------ block declared as include-once here`, `------ the first reachable reference is here`).
+- Distant context folding (`·`) when related sections or duplicate declarations are
+  separated by large spans of intervening prose.
+- A boolean `diagnostic_spans` configuration setting and a CLI `--no-diagnostic-spans`
+  override; when disabled, the CLI emits concise single-line diagnostics
+  (`{path}:{line}:{column}: {severity}[{code}]: {message}`) without excerpts or notes.
+- Diagnostic discovery through top-level `--list-warnings` and `--list-diagnostics`
+  flags, and in-depth remediation guidance through `mdlit explain <CODE>`.
+
+Every diagnostic includes, where available:
 
 - Markdown path and a primary source span.
-- One-based source line and column, with an ASCII source excerpt and caret/tilde span.
+- One-based source line and column, with source excerpts and caret spans.
 - Stable error/warning code and kind: malformed declaration, duplicate ID, missing
   reference, cycle, language mismatch, unsupported backend, output conflict, or
   execution failure. Unknown language suffixes are warnings, not materialization
   errors.
 - A concise message, plus labeled secondary spans for related declarations or
   references. Include the full reference chain for recursive resolution errors.
-- For duplicate include-once references, both the original and duplicate reference
-  locations; for extensions, both the piece and base locations.
-- Notes/help text for likely fixes where useful. Rendering must not depend on terminal
-  color or Unicode box-drawing characters.
+- For duplicate include-once references, the block declaration, first reachable
+  reference, and duplicate reference locations; for extensions, both piece and base
+  locations.
 - Generated-source locations only when a later source-map-aware backend provides them.
 
 Retain byte offsets internally, calculate clear user-facing line/column spans, and use
@@ -434,19 +492,39 @@ caching, or watch mode to this first CLI slice.
 
 ### Command-line parsing and `clap` adoption
 
-The CLI will adopt the `clap` crate (using its `derive` API) to replace manual argument
-parsing. This formalizes subcommands, argument validation, and flag handling while
-keeping `mdlit-cli` isolated from `mdlit-core`.
+The CLI adopts the `clap` crate (using its `derive` API) for command-line management.
+This formalizes subcommands, argument validation, and flag handling while keeping
+`mdlit-cli` isolated from `mdlit-core`.
 
 Key design choices:
-- Subcommands: `check`, `emit`, and upcoming `index`/`graph`.
+- Subcommands: `check`, `emit`, `explain`, and upcoming `index`/`graph`.
 - Options: `-o` (optional value), `--deny-warnings`, `--no-diagnostic-spans`.
 - Multi-tier help: concise quick-reference usage on `-h`, and comprehensive documentation
   with examples and pipe patterns on `--help`.
-- Self-documentation: top-level `--list-warnings` (and `--list-diagnostics`) flag that
-  enumerates all diagnostic codes (`MDLIT001` through `MDLIT017`), their default severities,
+- Self-documentation: top-level `--list-warnings` and `--list-diagnostics` flags that
+  enumerate all diagnostic codes (`MDLIT001` through `MDLIT017`), their default severities,
   whether they are denied under `--deny-warnings`, and concise human-readable descriptions,
   exiting with status 0.
+
+### `explain`
+
+Provide `mdlit explain <CODE>` (e.g. `mdlit explain MDLIT003`) to print in-depth
+documentation for any error or warning code:
+- Rule summary and default severity.
+- Architectural rationale explaining why the rule is enforced.
+- An example of invalid Markdown triggering the diagnostic.
+- Remediation guidance showing how to resolve the issue (e.g. using `+` to append vs.
+  choosing a unique ID).
+
+### Project-scale emission (`--project`)
+
+Materialize an entire directory tree of literate documents:
+- `mdlit emit --project docs/ -o src/` discovers all Markdown documents in a tree,
+  validates them, and writes the generated output tree.
+- Output destinations can be defined in document-level YAML frontmatter (`mdlit.output`)
+  or configured centrally via an optional `mdlit.toml` project manifest.
+- Staging and atomic writes ensure that if any file in the project fails validation,
+  no partial source files are written.
 
 ### Later inspection output
 
@@ -772,3 +850,36 @@ Markdown/block model.
   that materializes them; keep the build order and fallback path explicit.
 - **Premature genericity:** keep language-independent graph logic, but implement only
   Python execution until a second backend exposes real common requirements.
+
+## 12. Literate Spec-as-Code methodology and agent ecosystem
+
+### The "Spec-as-Code" methodology
+
+Spec-Driven Development (SDD) is a proven engineering practice where specifications,
+invariants, and design rationale are authored before implementation. However, traditional
+SDD suffers from chronic "spec rot": as codebases evolve, separate design documents and
+PRDs rapidly drift out of date and lose authority.
+
+`mdlit` bridges this gap through a **Literate Spec-as-Code** workflow:
+1. **The specification is the implementation**: The Markdown document is simultaneously
+   the architectural specification, API design, mathematical exposition, and executable code.
+2. **Invariants are verifiable**: Test blocks embedded directly within the literate
+   specification (executed via `pytest-mdlit`) test behavioral claims in place.
+3. **CI enforces synchronization**: Changes to implementation or spec must pass `mdlit check`
+   and the test suite simultaneously. A broken spec breaks the build.
+4. **Human and agent readability**: Humans read the prose narrative and reasoning; agents
+   navigate the dependency graph, understand design constraints, and edit the specification
+   in context.
+
+### Agent skills and guidance
+
+To make `mdlit` a first-class tool for autonomous and pair-programming AI agents:
+- **Skill definition (`skills/mdlit/SKILL.md`)**: Teaches agents the complete grammar
+  (`$id`, `$[root]`, `+`, `sep`, `@{id}`, inline TOML), execution boundaries, and
+  diagnostic remediation patterns.
+- **Spec-as-Code agent workflow**: Instructs agents to approach feature requests and bug
+  fixes by updating the literate specification document, validating syntax with
+  `mdlit check`, inspecting diagnostics with `mdlit explain`, and verifying behavior with
+  `pytest`.
+- **Diagnostic self-healing**: Equips agents to query `mdlit explain <CODE>` upon encountering
+  diagnostics to autonomously resolve graph cycles, role conflicts, and missing references.

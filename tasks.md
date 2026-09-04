@@ -23,13 +23,16 @@ shorter and should be split again after the core emitter is working.
 ## Current baseline
 
 The language-neutral output planning, multi-language `-o` support, single-language
-inference, removal of `--language`, removal of legacy `run` (Tasks 18–21), and extended
-inline-TOML metadata with separator support and unknown-field warnings (Task 24) are
-fully implemented, tested, and documented in `README.md`.
+inference, removal of `--language`, removal of legacy `run` (Tasks 18–21), CLI
+modernization with `clap` and self-documentation (`--list-warnings`, `--list-diagnostics`)
+(Task 22), rich diagnostic reporting with `codespan-reporting`, contextual carets/labels,
+and fixture reorganization into `valid/` and `invalid/` subdirectories (Task 23), and
+extended inline-TOML metadata with separator support (Task 24) are fully implemented,
+tested, and documented in `README.md`.
 
-**Next:** implement CLI ergonomic modernization and self-documentation with `clap`
-(Task 22), configurable ASCII diagnostics (Task 23), inspection artifacts (Task 25), and
-workspace metadata unification & publishing readiness (Task 26).
+**Next:** diagnostic explanation command (Task 23b), document-level YAML frontmatter
+(Task 24b), inspection artifacts (Task 25), and workspace metadata unification & publishing
+readiness (Task 26).
 
 ## Phase 1 — Basic check/emit vertical slice
 
@@ -404,11 +407,29 @@ workflow.
 
 ### 23. Make diagnostics configurable
 
-- [x] Render default clippy-like ASCII excerpts with primary and related spans.
+- [x] Integrate `codespan-reporting` (v0.13) with primary carets and contextual messages
+  (`ID re-declared here`, `referenced again here`, `duplicate root declared here`).
+- [x] Add secondary labels for related locations (e.g. `the first base declaration is here`,
+  `block declared as include-once here`, `the first reachable reference is here`).
+- [x] Implement automatic terminal detection: emit colored Unicode box drawing on interactive
+  TTY terminals (`is_terminal()`), and suppress color cleanly on pipes, file redirects,
+  and under `NO_COLOR=1`.
 - [x] Add boolean `diagnostic_spans` configuration and CLI `--no-diagnostic-spans`; the
-  concise mode must retain codes, messages, paths, line/column locations, and notes.
-- [x] Snapshot representative parse, graph, warning, output-planning, and CLI failures
-  in both verbosity modes.
+  concise mode strictly emits single-line diagnostics (`{path}:{line}:{column}: {severity}[{code}]: {message}`).
+- [x] Reorganize test fixture documents into `tests/fixtures/documents/valid/` and
+  `tests/fixtures/documents/invalid/`, adding `large-gap.md` (testing distant line folding `·`)
+  and `multiple-errors.md`.
+- [x] Add portable `Justfile` recipe `show-invalid` (and alias `check-invalid`) to run `check`
+  across all invalid fixtures.
+
+### 23b. Add diagnostic explanation command (`mdlit explain`)
+
+- [ ] Implement `mdlit explain <CODE>` (e.g. `mdlit explain MDLIT003`).
+- [ ] Map each diagnostic code (`MDLIT001` through `MDLIT017`) to an in-depth explanation:
+  rule summary, architectural rationale, erroneous Markdown example, and resolution steps.
+- [ ] Support color/markdown formatting in terminal output while respecting `NO_COLOR=1`.
+- [ ] Add CLI tests verifying `mdlit explain <VALID_CODE>` succeeds and `mdlit explain <UNKNOWN>`
+  reports an unknown code error.
 
 ### 24. Add extended inline-TOML metadata
 
@@ -418,6 +439,18 @@ workflow.
 - [x] Preserve compact `$id`, `$[id]`, and `+` shorthand as equivalent simple forms.
 - [x] Apply each extension separator between aggregated pieces before reference
   expansion, with exact-output tests.
+
+### 24b. Add document-level YAML frontmatter configuration
+
+- [ ] Parse optional opening `---` YAML frontmatter block at byte offset 0 of Markdown documents.
+- [ ] Extract `mdlit:` namespace configuration: `output` (default output file), `language`,
+  `deny_warnings`.
+- [ ] Integrate with `emit`: use `mdlit.output` as the default destination when `-o` is omitted
+  and the document contains an explicit or inferred single stream.
+- [ ] Integrate with `check`: respect document-level `deny_warnings`.
+- [ ] Ensure external frontmatter keys (`title`, `description`, `author`) are preserved or
+  ignored without warnings.
+- [ ] Add unit and CLI integration tests with valid/invalid frontmatter fixtures.
 
 ### 25. Add optional inspection artifacts
 
@@ -455,6 +488,17 @@ Python workflows expose real shared requirements.
   scope, and cross-file cycle diagnostics.
 - [ ] Extend the dependency graph across documents without changing local syntax.
 
+### 27b. Multi-file / directory tree emission and project configuration
+
+- [ ] Add `mdlit emit --project [DIR]` to materialize an entire directory tree of literate
+  documents.
+- [ ] Support directory output (`-o out_dir/`) preserving relative file hierarchy or
+  respecting document frontmatter (`mdlit.output`).
+- [ ] Design and implement an optional `mdlit.toml` project manifest for centralizing input
+  globs, output destinations, and language mappings across large multi-document projects.
+- [ ] Ensure atomic whole-project emission: if any document fails validation, no partial
+  files are written.
+
 ### 28. Add backend consumers when justified
 
 - [ ] Add another materialization or execution consumer only when a real workflow
@@ -470,6 +514,18 @@ Python workflows expose real shared requirements.
 - [ ] Generate consumer source without checked-in generated files.
 - [ ] Add end-to-end build tests and rerun behavior before considering a project-specific
   subcommand.
+
+### 29b. Python setuptools / PEP 517 build extension
+
+- [ ] Provide a `setuptools` build extension or lightweight PEP 517 build hook to emit
+  Python files from Markdown during wheel packaging.
+- [ ] Scan configured Markdown source files (under `src/` or explicit globs) and materialize
+  `.py` files into the wheel build tree (`build/lib/...`) on the fly during `pip install`
+  or `uv build`.
+- [ ] Enable publishing pure Python wheels directly to PyPI from literate Markdown sources
+  with zero checked-in generated `.py` files.
+- [ ] Add integration tests verifying that emitted wheels install and run in clean virtual
+  environments without requiring `mdlit` at runtime.
 
 ### 30. Dogfood the native build path
 
@@ -487,6 +543,16 @@ Python workflows expose real shared requirements.
 - [ ] Define compatibility policy for Markdown parser, Python, pytest, and Rust versions.
 - [ ] Add generated-source debugging and, only when justified, source-map traceback
   translation.
+
+### 32. Literate Spec-as-Code methodology and agent skills
+
+- [ ] Author a comprehensive guide on the Literate "Spec-as-Code" methodology: combining
+  spec-driven development with executable implementations to eliminate spec rot.
+- [ ] Create an agent skill (`skills/mdlit/SKILL.md`) providing instructions,
+  grammar reference, CLI invocation patterns, and diagnostic self-healing rules for AI
+  assistants.
+- [ ] Document the iterative agent loop: edit spec Markdown -> `mdlit check` -> query
+  `mdlit explain` if errors occur -> run tests (`pytest`) -> commit.
 
 ## Definition of done for the current usable baseline
 
