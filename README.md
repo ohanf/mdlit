@@ -114,8 +114,9 @@ uv run --locked --reinstall-package pytest-mdlit pytest
 ```
 
 Test files are grouped by purpose: `tests/fixtures/documents` contains Markdown
-inputs, `tests/fixtures/expected` contains generated-source goldens, and
-`tests/python` contains installed-package pytest integration tests.
+inputs (organized into `valid/` and `invalid/` subdirectories), `tests/fixtures/expected`
+contains generated-source goldens, and `tests/python` contains installed-package
+pytest integration tests.
 
 ## Comparison with other literate programming tools
 

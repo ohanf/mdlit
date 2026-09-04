@@ -27,3 +27,13 @@ ci: fmt-check check test python-test python-example-test lint
 
 wc *files='wc.c':
   cargo run -q -- emit examples/external-converted/wc.md > wc.c && gcc wc.c -o wc && ./wc {{files}} && rm wc.c wc
+
+show-invalid:
+    @for f in tests/fixtures/documents/invalid/*.md; do \
+        [ -f "$f" ] || continue; \
+        echo "$f"; \
+        cargo run -q -- check "$f" || true; \
+        echo ""; \
+    done
+
+alias check-invalid := show-invalid

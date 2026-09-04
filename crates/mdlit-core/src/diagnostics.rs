@@ -513,7 +513,14 @@ pub fn emit_diagnostic_to_stderr(diagnostic: &Diagnostic, show_spans: bool) {
         ..Default::default()
     };
 
-    let mut writer = StandardStream::stderr(ColorChoice::Auto);
+    use std::io::IsTerminal;
+
+    let color_choice = if std::io::stderr().is_terminal() {
+        ColorChoice::Auto
+    } else {
+        ColorChoice::Never
+    };
+    let mut writer = StandardStream::stderr(color_choice);
     if term::emit_to_write_style(&mut writer, &config, &files, &cs_diagnostic).is_err() {
         eprintln!("{}", diagnostic.format_with_options(false));
     }

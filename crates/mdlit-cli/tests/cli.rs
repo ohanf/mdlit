@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 fn binary() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_mdlit"))
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mdlit"));
+    cmd.env("NO_COLOR", "1");
+    cmd
 }
 
 fn root_file(relative: &str) -> PathBuf {
@@ -12,7 +14,23 @@ fn root_file(relative: &str) -> PathBuf {
         .join(relative)
 }
 
+fn fixture_valid(name: &str) -> PathBuf {
+    root_file(&format!("tests/fixtures/documents/valid/{name}"))
+}
+
+fn fixture_invalid(name: &str) -> PathBuf {
+    root_file(&format!("tests/fixtures/documents/invalid/{name}"))
+}
+
 fn fixture_document(name: &str) -> PathBuf {
+    let valid = fixture_valid(name);
+    if valid.exists() {
+        return valid;
+    }
+    let invalid = fixture_invalid(name);
+    if invalid.exists() {
+        return invalid;
+    }
     root_file(&format!("tests/fixtures/documents/{name}"))
 }
 
