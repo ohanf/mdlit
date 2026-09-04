@@ -31,6 +31,14 @@ struct Cli {
     )]
     list_diagnostics: bool,
 
+    #[arg(
+        long = "explain",
+        value_name = "CODE",
+        help = "Explain a diagnostic code and exit",
+        long_help = "Show an in-depth explanation, architectural rationale, code example, and remediation for a diagnostic code, then exit."
+    )]
+    explain: Option<String>,
+
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -48,6 +56,21 @@ enum Commands {
         long_about = "Infer language-specific output streams or aggregate streams, expand macros, validate include-once references, and write source to stdout or files."
     )]
     Emit(EmitArgs),
+
+    #[command(
+        about = "Explain a diagnostic code and remediation steps",
+        long_about = "Print the architectural rationale, erroneous Markdown example, and remediation instructions for a diagnostic code."
+    )]
+    Explain(ExplainArgs),
+}
+
+#[derive(Args, Debug)]
+struct ExplainArgs {
+    #[arg(
+        value_name = "CODE",
+        help = "Diagnostic code or name (e.g. MDLIT003 or duplicate-id)"
+    )]
+    code: String,
 }
 
 #[derive(Args, Debug)]
@@ -101,14 +124,18 @@ struct EmitArgs {
     no_diagnostic_spans: bool,
 }
 
-struct CliError {
-    error: LitError,
-    show_spans: bool,
+enum CliError {
+    Diagnostic(LitError, bool),
+    Message(String),
 }
 
 impl CliError {
-    fn new(error: LitError, show_spans: bool) -> Self {
-        Self { error, show_spans }
+    fn diagnostic(error: LitError, show_spans: bool) -> Self {
+        Self::Diagnostic(error, show_spans)
+    }
+
+    fn message(msg: impl Into<String>) -> Self {
+        Self::Message(msg.into())
     }
 }
 
@@ -116,7 +143,14 @@ fn main() -> ExitCode {
     match run(env::args().collect()) {
         Ok(status) => status,
         Err(cli_err) => {
-            emit_error_to_stderr(&cli_err.error, cli_err.show_spans);
+            match cli_err {
+                CliError::Diagnostic(error, show_spans) => {
+                    emit_error_to_stderr(&error, show_spans);
+                }
+                CliError::Message(msg) => {
+                    eprintln!("{msg}");
+                }
+            }
             ExitCode::from(1)
         }
     }
@@ -134,18 +168,11 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, CliError> {
             }
             let msg = err.to_string();
             let formatted = if err.kind() == clap::error::ErrorKind::InvalidSubcommand {
-                format!("unknown command\n\n{msg}")
+                format!("error: unknown command\n\n{msg}")
             } else {
                 msg
             };
-            return Err(CliError::new(
-                LitError::from_diagnostic(Diagnostic::without_location(
-                    Severity::Error,
-                    DiagnosticCode::InvalidArguments,
-                    formatted,
-                )),
-                true,
-            ));
+            return Err(CliError::message(formatted));
         }
     };
 
@@ -159,19 +186,25 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, CliError> {
         return Ok(ExitCode::SUCCESS);
     }
 
+    if let Some(ref code) = cli.explain {
+        return handle_explain(code);
+    }
+
     let Some(command) = cli.command else {
-        return Err(CliError::new(usage_error("missing command"), true));
+        return Err(usage_error("missing command"));
     };
 
     match command {
+        Commands::Explain(args) => handle_explain(&args.code),
         Commands::Check(args) => {
             let show_spans = !args.no_diagnostic_spans;
-            let source = read_source(&args.path).map_err(|e| CliError::new(e, show_spans))?;
-            let document =
-                parse_document(&args.path, &source).map_err(|e| CliError::new(e, show_spans))?;
-            let report = validate_document(&document).map_err(|e| CliError::new(e, show_spans))?;
+            let source = read_source(&args.path).map_err(CliError::message)?;
+            let document = parse_document(&args.path, &source)
+                .map_err(|e| CliError::diagnostic(e, show_spans))?;
+            let report =
+                validate_document(&document).map_err(|e| CliError::diagnostic(e, show_spans))?;
             if args.deny_warnings && !report.warnings.is_empty() {
-                return Err(CliError::new(
+                return Err(CliError::diagnostic(
                     warnings_as_errors(&report.warnings),
                     show_spans,
                 ));
@@ -181,16 +214,16 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, CliError> {
         }
         Commands::Emit(args) => {
             let show_spans = !args.no_diagnostic_spans;
-            let source = read_source(&args.path).map_err(|e| CliError::new(e, show_spans))?;
-            let document =
-                parse_document(&args.path, &source).map_err(|e| CliError::new(e, show_spans))?;
+            let source = read_source(&args.path).map_err(CliError::message)?;
+            let document = parse_document(&args.path, &source)
+                .map_err(|e| CliError::diagnostic(e, show_spans))?;
 
             if let Some(ref output_basename) = args.output {
                 // -o mode: write one file per language
                 let outputs =
-                    plan_all_outputs(&document).map_err(|e| CliError::new(e, show_spans))?;
+                    plan_all_outputs(&document).map_err(|e| CliError::diagnostic(e, show_spans))?;
                 if outputs.is_empty() {
-                    return Err(CliError::new(
+                    return Err(CliError::diagnostic(
                         LitError::from_diagnostic(Diagnostic::without_location(
                             Severity::Error,
                             DiagnosticCode::NoOutput,
@@ -212,7 +245,10 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, CliError> {
                 }
 
                 if args.deny_warnings && !all_warnings.is_empty() {
-                    return Err(CliError::new(warnings_as_errors(&all_warnings), show_spans));
+                    return Err(CliError::diagnostic(
+                        warnings_as_errors(&all_warnings),
+                        show_spans,
+                    ));
                 }
                 print_warnings(&all_warnings, show_spans);
 
@@ -234,23 +270,19 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, CliError> {
                         PathBuf::from(&filename)
                     };
                     fs::write(&out_path, &output.source).map_err(|error| {
-                        CliError::new(
-                            LitError::from_diagnostic(Diagnostic::without_location(
-                                Severity::Error,
-                                DiagnosticCode::Io,
-                                format!("could not write `{}`: {error}", out_path.display()),
-                            )),
-                            show_spans,
-                        )
+                        CliError::message(format!(
+                            "error: could not write `{}`: {error}",
+                            out_path.display()
+                        ))
                     })?;
                 }
                 Ok(ExitCode::SUCCESS)
             } else {
                 // stdout mode: must be exactly one language
                 let outputs =
-                    plan_all_outputs(&document).map_err(|e| CliError::new(e, show_spans))?;
+                    plan_all_outputs(&document).map_err(|e| CliError::diagnostic(e, show_spans))?;
                 if outputs.is_empty() {
-                    return Err(CliError::new(
+                    return Err(CliError::diagnostic(
                         LitError::from_diagnostic(Diagnostic::without_location(
                             Severity::Error,
                             DiagnosticCode::NoOutput,
@@ -261,7 +293,7 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, CliError> {
                 }
                 if outputs.len() > 1 {
                     let langs: Vec<_> = outputs.iter().map(|o| o.language.as_str()).collect();
-                    return Err(CliError::new(
+                    return Err(CliError::diagnostic(
                         LitError::from_diagnostic(Diagnostic::without_location(
                             Severity::Error,
                             DiagnosticCode::MultipleOutputs,
@@ -275,7 +307,7 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, CliError> {
                 }
                 let output = &outputs[0];
                 if args.deny_warnings && !output.warnings.is_empty() {
-                    return Err(CliError::new(
+                    return Err(CliError::diagnostic(
                         warnings_as_errors(&output.warnings),
                         show_spans,
                     ));
@@ -288,10 +320,60 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, CliError> {
     }
 }
 
+fn handle_explain(query: &str) -> Result<ExitCode, CliError> {
+    let Some(code) = find_diagnostic_by_name_or_code(query) else {
+        return Err(CliError::message(format!(
+            "error: unknown diagnostic code '{query}'. Use --list-diagnostics to see available codes."
+        )));
+    };
+
+    print!("{}", code.explain());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn find_diagnostic_by_name_or_code(query: &str) -> Option<DiagnosticCode> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // Direct match against all codes (e.g. "MDLIT003", "mdlit003", "MDLIT101")
+    for &code in DiagnosticCode::ALL {
+        if code.as_str().eq_ignore_ascii_case(trimmed) {
+            return Some(code);
+        }
+    }
+
+    // Match numeric portion: e.g. "3", "003", "mdlit003", "MDLIT3", "101", "103"
+    let normalized = trimmed.to_ascii_lowercase();
+    let num_str = normalized.strip_prefix("mdlit").unwrap_or(&normalized);
+    if let Ok(num) = num_str.parse::<usize>() {
+        for &code in DiagnosticCode::ALL {
+            let code_num_str = code.as_str().strip_prefix("MDLIT").unwrap_or("");
+            if let Ok(code_num) = code_num_str.parse::<usize>() {
+                if code_num == num {
+                    return Some(code);
+                }
+            }
+        }
+    }
+
+    // Match by enum name: e.g. "duplicate-id", "duplicate_id", "DuplicateId"
+    let name_query = normalized.replace(['-', '_', ' '], "");
+    for &code in DiagnosticCode::ALL {
+        let variant_name = format!("{:?}", code).to_ascii_lowercase();
+        if variant_name == name_query {
+            return Some(code);
+        }
+    }
+
+    None
+}
+
 fn print_warnings_list() {
     println!("Warning diagnostic codes:");
     for code in DiagnosticCode::ALL {
-        if code.is_warning_by_default() {
+        if code.is_warning() {
             println!("  {}: {}", code.as_str(), code.description());
         }
     }
@@ -300,7 +382,7 @@ fn print_warnings_list() {
 fn print_diagnostics_list() {
     println!("Diagnostic codes:");
     for code in DiagnosticCode::ALL {
-        let severity = if code.is_warning_by_default() {
+        let severity = if code.is_warning() {
             "warning"
         } else {
             "error"
@@ -322,14 +404,8 @@ fn warnings_as_errors(warnings: &[Diagnostic]) -> LitError {
     LitError::new(diagnostics)
 }
 
-fn read_source(path: &str) -> Result<String, LitError> {
-    fs::read_to_string(path).map_err(|error| {
-        LitError::from_diagnostic(Diagnostic::without_location(
-            Severity::Error,
-            DiagnosticCode::Io,
-            format!("could not read `{path}`: {error}"),
-        ))
-    })
+fn read_source(path: &str) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|error| format!("error: could not read `{path}`: {error}"))
 }
 
 fn print_warnings(warnings: &[Diagnostic], show_spans: bool) {
@@ -338,14 +414,10 @@ fn print_warnings(warnings: &[Diagnostic], show_spans: bool) {
     }
 }
 
-fn usage_error(message: &str) -> LitError {
-    LitError::from_diagnostic(Diagnostic::without_location(
-        Severity::Error,
-        DiagnosticCode::InvalidArguments,
-        format!("{message}\n\n{}", usage()),
-    ))
+fn usage_error(message: &str) -> CliError {
+    CliError::message(format!("error: {message}\n\n{}", usage()))
 }
 
 fn usage() -> &'static str {
-    "Usage:\n  mdlit check FILE [--deny-warnings]\n  mdlit emit FILE [-o [BASENAME]] [--deny-warnings]\n\nThe CLI validates and emits source from Markdown. Languages are inferred from\nnamed blocks. With one language, generated source is written to stdout. With\nmultiple languages or -o, one file per language is written using canonical\nsuffixes (e.g. .py, .rs). Diagnostics go to stderr."
+    "Usage:\n  mdlit check FILE [--deny-warnings]\n  mdlit emit FILE [-o [BASENAME]] [--deny-warnings]\n  mdlit explain CODE\n\nThe CLI validates and emits source from Markdown. Languages are inferred from\nnamed blocks. With one language, generated source is written to stdout. With\nmultiple languages or -o, one file per language is written using canonical\nsuffixes (e.g. .py, .rs). Diagnostics go to stderr."
 }

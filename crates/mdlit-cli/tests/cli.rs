@@ -91,7 +91,7 @@ fn phase2_fixtures_have_stable_golden_output() {
             assert_eq!(
                 stderr,
                 format!(
-                    "warning[MDLIT010]: block `$unused` is unreachable from the explicit `python` root and will be skipped\n  ┌─ {}:1:1\n  │\n1 │ ```python $unused\n  │ ^^^^^^^^^^^^^^^^^\n2 │ unused = True\n\n",
+                    "warning[MDLIT101]: block `$unused` is unreachable from the explicit `python` root and will be skipped\n  ┌─ {}:1:1\n  │\n1 │ ```python $unused\n  │ ^^^^^^^^^^^^^^^^^ unused block\n2 │ unused = True\n\n",
                     fixture_document("root.md").display()
                 )
             );
@@ -177,7 +177,7 @@ fn unused_once_warnings_are_deterministic() {
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
         format!(
-            "warning[MDLIT010]: include-once block `$unused` is unused and will be skipped\n  ┌─ {}:1:1\n  │\n1 │ ```python $[unused]\n  │ ^^^^^^^^^^^^^^^^^^^\n2 │ unused = True\n\n",
+            "warning[MDLIT101]: include-once block `$unused` is unused and will be skipped\n  ┌─ {}:1:1\n  │\n1 │ ```python $[unused]\n  │ ^^^^^^^^^^^^^^^^^^^ unused block\n2 │ unused = True\n\n",
             fixture_document("once-unused.md").display()
         )
     );
@@ -319,12 +319,12 @@ fn check_reports_unreadable_files_and_invalid_arguments() {
         .expect("run mdlit");
     assert!(!unreadable.status.success());
     assert!(unreadable.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&unreadable.stderr).contains("MDLIT014"));
+    assert!(String::from_utf8_lossy(&unreadable.stderr).contains("could not read"));
 
     let invalid = binary().args(["check"]).output().expect("run mdlit");
     assert!(!invalid.status.success());
     assert!(invalid.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("MDLIT013"));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("required arguments"));
 }
 
 // --- New language-neutral output tests ---
@@ -360,7 +360,7 @@ fn multi_language_without_o_is_an_error() {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("MDLIT016"), "stderr: {stderr}");
+    assert!(stderr.contains("MDLIT012"), "stderr: {stderr}");
     assert!(stderr.contains("multiple languages"), "stderr: {stderr}");
 }
 
@@ -414,7 +414,44 @@ fn unknown_language_emits_to_stdout() {
         output.stdout,
         std::fs::read(fixture_expected("unknown-language.lua")).expect("read fixture")
     );
-    // No warnings for unknown languages on stdout emit
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("warning[MDLIT102]"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("unrecognized language tag `lua`"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn unrecognized_language_warns_and_fails_when_denied() {
+    let check = binary()
+        .args([
+            "check",
+            fixture_document("unrecognized-language.md")
+                .to_str()
+                .unwrap(),
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(check.status.success());
+    let stderr = String::from_utf8_lossy(&check.stderr);
+    assert!(stderr.contains("warning[MDLIT102]: unrecognized language tag `custom-dsl`"));
+
+    let denied = binary()
+        .args([
+            "check",
+            fixture_document("unrecognized-language.md")
+                .to_str()
+                .unwrap(),
+            "--deny-warnings",
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(!denied.status.success());
+    let denied_stderr = String::from_utf8_lossy(&denied.stderr);
+    assert!(denied_stderr.contains("MDLIT102"));
 }
 
 #[test]
@@ -589,8 +626,8 @@ fn unknown_toml_fields_warn_and_fail_when_denied() {
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("warning[MDLIT017]"),
-        "expected MDLIT017 warning, got: {stderr}"
+        stderr.contains("warning[MDLIT103]"),
+        "expected MDLIT103 warning, got: {stderr}"
     );
 
     // With --deny-warnings, check fails
@@ -654,8 +691,9 @@ fn list_warnings_lists_warning_codes_and_exits_cleanly() {
     assert!(output.stderr.is_empty());
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Warning diagnostic codes:"));
-    assert!(stdout.contains("MDLIT012:"));
-    assert!(stdout.contains("MDLIT017:"));
+    assert!(stdout.contains("MDLIT101:"));
+    assert!(stdout.contains("MDLIT102:"));
+    assert!(stdout.contains("MDLIT103:"));
     // Errors should not appear in warning list
     assert!(!stdout.contains("MDLIT001:"));
 }
@@ -672,8 +710,9 @@ fn list_diagnostics_lists_all_codes_and_exits_cleanly() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Diagnostic codes:"));
     assert!(stdout.contains("MDLIT001 [error]:"));
-    assert!(stdout.contains("MDLIT012 [warning]:"));
-    assert!(stdout.contains("MDLIT017 [warning]:"));
+    assert!(stdout.contains("MDLIT101 [warning]:"));
+    assert!(stdout.contains("MDLIT102 [warning]:"));
+    assert!(stdout.contains("MDLIT103 [warning]:"));
 }
 
 #[test]
@@ -717,7 +756,7 @@ fn no_diagnostic_spans_omits_excerpts_and_outputs_concise_diagnostics() {
     assert_eq!(
         String::from_utf8_lossy(&concise_warn.stderr),
         format!(
-            "{}:1:1: warning[MDLIT010]: include-once block `$unused` is unused and will be skipped\n",
+            "{}:1:1: warning[MDLIT101]: include-once block `$unused` is unused and will be skipped\n",
             fixture_document("once-unused.md").display()
         )
     );
@@ -759,4 +798,100 @@ fn no_diagnostic_spans_omits_excerpts_and_outputs_concise_diagnostics() {
             fixture_document("duplicate-id.md").display()
         )
     );
+}
+
+#[test]
+fn explain_shows_details_for_valid_code() {
+    let output = binary()
+        .args(["explain", "MDLIT003"])
+        .output()
+        .expect("run mdlit");
+
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("# MDLIT003: Duplicate Block ID [error]"));
+    assert!(stdout.contains("## Rationale"));
+    assert!(stdout.contains("## Erroneous Markdown Example"));
+    assert!(stdout.contains("```python $same"));
+    assert!(stdout.contains("## Remediation"));
+}
+
+#[test]
+fn explain_case_insensitive_and_alternate_queries() {
+    let canonical = binary()
+        .args(["explain", "MDLIT003"])
+        .output()
+        .expect("run mdlit");
+    let canonical_stdout = String::from_utf8_lossy(&canonical.stdout);
+
+    for query in ["mdlit003", "3", "003", "duplicate-id", "DuplicateId"] {
+        let output = binary()
+            .args(["explain", query])
+            .output()
+            .expect("run mdlit");
+        assert!(output.status.success(), "query: {query}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            canonical_stdout,
+            "query: {query}"
+        );
+    }
+
+    // Also test --explain flag syntax
+    let flag_output = binary()
+        .args(["--explain", "MDLIT003"])
+        .output()
+        .expect("run mdlit");
+    assert!(flag_output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&flag_output.stdout),
+        canonical_stdout
+    );
+}
+
+#[test]
+fn explain_shows_warning_severity() {
+    let output = binary()
+        .args(["explain", "MDLIT103"])
+        .output()
+        .expect("run mdlit");
+
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("# MDLIT103: Unknown Metadata Field [warning]"));
+    assert!(stdout.contains("## Erroneous Markdown Example"));
+}
+
+#[test]
+fn explain_rejects_unknown_code() {
+    let output = binary()
+        .args(["explain", "UNKNOWN_CODE"])
+        .output()
+        .expect("run mdlit");
+
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("error: unknown diagnostic code 'UNKNOWN_CODE'. Use --list-diagnostics to see available codes."));
+}
+
+#[test]
+fn explain_all_codes_succeed_via_cli() {
+    for code in mdlit_core::DiagnosticCode::ALL {
+        let output = binary()
+            .args(["explain", code.as_str()])
+            .output()
+            .expect("run mdlit");
+        assert!(output.status.success(), "failed on {}", code.as_str());
+        assert!(
+            output.stderr.is_empty(),
+            "unexpected stderr on {}",
+            code.as_str()
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains(code.as_str()));
+        assert!(stdout.contains("## Rationale"));
+        assert!(stdout.contains("## Remediation"));
+    }
 }

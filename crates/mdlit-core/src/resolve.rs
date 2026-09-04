@@ -108,7 +108,7 @@ pub fn plan_all_outputs(document: &Document) -> Result<Vec<LanguageOutput>, LitE
 /// Return the canonical file suffix for a language tag.
 /// Known languages get their standard suffix; unknown languages use `.{tag}`.
 pub fn language_suffix(language: &str) -> String {
-    match language {
+    match canonical_language(language).as_str() {
         "python" => ".py".to_string(),
         "rust" => ".rs".to_string(),
         "c" => ".c".to_string(),
@@ -116,6 +116,19 @@ pub fn language_suffix(language: &str) -> String {
         "typescript" => ".ts".to_string(),
         _ => format!(".{}", language),
     }
+}
+
+/// Check if a language tag has a recognized built-in suffix mapping.
+pub fn is_recognized_language(language: &str) -> bool {
+    matches!(
+        canonical_language(language).as_str(),
+        "python" | "rust" | "c" | "javascript" | "typescript"
+    )
+}
+
+/// Alias for [`is_recognized_language`].
+pub fn is_known_language(language: &str) -> bool {
+    is_recognized_language(language)
 }
 
 impl<'a> Graph<'a> {
@@ -410,10 +423,13 @@ impl<'a> Graph<'a> {
         if let Some(root) = self.roots.get(language).copied() {
             let reachable = self.reachable_from_root(language);
             let mut warnings = Vec::new();
+            if let Some(warning) = self.unrecognized_language_warning(language) {
+                warnings.push(warning);
+            }
             for (group_index, group) in self.blocks.iter().enumerate() {
                 if group.key.language == language && !reachable.contains(&group_index) {
                     warnings.push(Diagnostic::warning(
-                        DiagnosticCode::NoOutput,
+                        DiagnosticCode::UnusedBlock,
                         format!(
                             "block `${}` is unreachable from the explicit `{}` root and will be skipped",
                             group.key.id, language
@@ -464,13 +480,16 @@ impl<'a> Graph<'a> {
             }
         }
         let mut warnings = Vec::new();
+        if let Some(warning) = self.unrecognized_language_warning(language) {
+            warnings.push(warning);
+        }
         for (group_index, group) in self.blocks.iter().enumerate() {
             if group.key.language == language
                 && group.role == BlockRole::Once
                 && !reachable.contains(&group_index)
             {
                 warnings.push(Diagnostic::warning(
-                    DiagnosticCode::NoOutput,
+                    DiagnosticCode::UnusedBlock,
                     format!(
                         "include-once block `${}` is unused and will be skipped",
                         group.key.id
@@ -792,6 +811,39 @@ impl<'a> Graph<'a> {
             .or_else(|| group.pieces.first().copied())
             .unwrap_or(0);
         self.document.blocks[physical_index].span
+    }
+
+    fn language_span(&self, language: &str) -> Option<Span> {
+        if let Some(&root) = self.roots.get(language) {
+            return Some(self.document.blocks[root].span);
+        }
+        self.blocks
+            .iter()
+            .enumerate()
+            .find(|(_, group)| group.key.language == language)
+            .map(|(group_index, _)| self.group_span(group_index))
+            .or_else(|| {
+                self.document
+                    .blocks
+                    .iter()
+                    .find(|block| block.language == language)
+                    .map(|block| block.span)
+            })
+    }
+
+    fn unrecognized_language_warning(&self, language: &str) -> Option<Diagnostic> {
+        if language.is_empty() || is_recognized_language(language) {
+            return None;
+        }
+        let span = self
+            .language_span(language)
+            .unwrap_or_else(|| Span::new(0, 0, 1, 1));
+        Some(Diagnostic::warning(
+            DiagnosticCode::UnrecognizedLanguage,
+            format!("unrecognized language tag `{language}`; falling back to `.{language}` suffix"),
+            &self.document.path,
+            span,
+        ))
     }
 
     fn find_cycles(&self) -> Vec<Diagnostic> {
@@ -1207,6 +1259,11 @@ mod tests {
         assert_eq!(outputs[0].language, "lua");
         assert_eq!(outputs[0].suffix, ".lua");
         assert_eq!(outputs[0].source, "print('lua')\n");
+        assert_eq!(outputs[0].warnings.len(), 1);
+        assert_eq!(
+            outputs[0].warnings[0].code,
+            crate::DiagnosticCode::UnrecognizedLanguage
+        );
     }
 
     #[test]

@@ -424,11 +424,11 @@ workflow.
 
 ### 23b. Add diagnostic explanation command (`mdlit explain`)
 
-- [ ] Implement `mdlit explain <CODE>` (e.g. `mdlit explain MDLIT003`).
-- [ ] Map each diagnostic code (`MDLIT001` through `MDLIT017`) to an in-depth explanation:
+- [x] Implement `mdlit explain <CODE>` (e.g. `mdlit explain MDLIT003`).
+- [x] Map each diagnostic code (`MDLIT001` through `MDLIT012` for errors, `MDLIT101` through `MDLIT103` for warnings) to an in-depth explanation:
   rule summary, architectural rationale, erroneous Markdown example, and resolution steps.
-- [ ] Support color/markdown formatting in terminal output while respecting `NO_COLOR=1`.
-- [ ] Add CLI tests verifying `mdlit explain <VALID_CODE>` succeeds and `mdlit explain <UNKNOWN>`
+- [x] Support color/markdown formatting in terminal output while respecting `NO_COLOR=1`.
+- [x] Add CLI tests verifying `mdlit explain <VALID_CODE>` succeeds and `mdlit explain <UNKNOWN>`
   reports an unknown code error.
 
 ### 24. Add extended inline-TOML metadata

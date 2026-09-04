@@ -37,8 +37,12 @@ impl Severity {
 }
 
 /// Stable categories used by callers and CLI diagnostics.
+///
+/// Error codes use the 0xx mask (`MDLIT001` - `MDLIT099`).
+/// Warning codes use the 1xx mask (`MDLIT101` - `MDLIT199`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticCode {
+    // Errors (0xx)
     MalformedDeclaration,
     MalformedReference,
     DuplicateId,
@@ -50,11 +54,11 @@ pub enum DiagnosticCode {
     Cycle,
     NoOutput,
     OnceMultipleUse,
-    UnsupportedLanguage,
-    InvalidArguments,
-    Io,
-    Execution,
     MultipleOutputs,
+
+    // Warnings (1xx)
+    UnusedBlock,
+    UnrecognizedLanguage,
     UnknownMetadataField,
 }
 
@@ -71,11 +75,9 @@ impl DiagnosticCode {
         Self::Cycle,
         Self::NoOutput,
         Self::OnceMultipleUse,
-        Self::UnsupportedLanguage,
-        Self::InvalidArguments,
-        Self::Io,
-        Self::Execution,
         Self::MultipleOutputs,
+        Self::UnusedBlock,
+        Self::UnrecognizedLanguage,
         Self::UnknownMetadataField,
     ];
 
@@ -92,12 +94,10 @@ impl DiagnosticCode {
             Self::Cycle => "MDLIT009",
             Self::NoOutput => "MDLIT010",
             Self::OnceMultipleUse => "MDLIT011",
-            Self::UnsupportedLanguage => "MDLIT012",
-            Self::InvalidArguments => "MDLIT013",
-            Self::Io => "MDLIT014",
-            Self::Execution => "MDLIT015",
-            Self::MultipleOutputs => "MDLIT016",
-            Self::UnknownMetadataField => "MDLIT017",
+            Self::MultipleOutputs => "MDLIT012",
+            Self::UnusedBlock => "MDLIT101",
+            Self::UnrecognizedLanguage => "MDLIT102",
+            Self::UnknownMetadataField => "MDLIT103",
         }
     }
 
@@ -118,17 +118,51 @@ impl DiagnosticCode {
             Self::OnceMultipleUse => {
                 "include-once macro referenced more than once in an output closure"
             }
-            Self::UnsupportedLanguage => "unsupported language tag fallback",
-            Self::InvalidArguments => "invalid command-line arguments or options",
-            Self::Io => "file I/O failure",
-            Self::Execution => "code execution error",
             Self::MultipleOutputs => "multiple language outputs inferred without -o destination",
+            Self::UnusedBlock => "block is unused or unreachable and will be skipped",
+            Self::UnrecognizedLanguage => "unrecognized language tag fallback",
             Self::UnknownMetadataField => "unknown field in inline TOML declaration",
         }
     }
 
+    pub const fn is_warning(self) -> bool {
+        matches!(
+            self,
+            Self::UnusedBlock | Self::UnrecognizedLanguage | Self::UnknownMetadataField
+        )
+    }
+
     pub const fn is_warning_by_default(self) -> bool {
-        matches!(self, Self::UnsupportedLanguage | Self::UnknownMetadataField)
+        self.is_warning()
+    }
+
+    pub const fn default_severity(self) -> Severity {
+        if self.is_warning() {
+            Severity::Warning
+        } else {
+            Severity::Error
+        }
+    }
+
+    /// Return the full Markdown explanation for this diagnostic code.
+    pub const fn explain(self) -> &'static str {
+        match self {
+            Self::MalformedDeclaration => include_str!("../docs/diagnostics/MDLIT001.md"),
+            Self::MalformedReference => include_str!("../docs/diagnostics/MDLIT002.md"),
+            Self::DuplicateId => include_str!("../docs/diagnostics/MDLIT003.md"),
+            Self::DuplicateRoot => include_str!("../docs/diagnostics/MDLIT004.md"),
+            Self::MissingExtensionBase => include_str!("../docs/diagnostics/MDLIT005.md"),
+            Self::RoleConflict => include_str!("../docs/diagnostics/MDLIT006.md"),
+            Self::MissingReference => include_str!("../docs/diagnostics/MDLIT007.md"),
+            Self::LanguageMismatch => include_str!("../docs/diagnostics/MDLIT008.md"),
+            Self::Cycle => include_str!("../docs/diagnostics/MDLIT009.md"),
+            Self::NoOutput => include_str!("../docs/diagnostics/MDLIT010.md"),
+            Self::OnceMultipleUse => include_str!("../docs/diagnostics/MDLIT011.md"),
+            Self::MultipleOutputs => include_str!("../docs/diagnostics/MDLIT012.md"),
+            Self::UnusedBlock => include_str!("../docs/diagnostics/MDLIT101.md"),
+            Self::UnrecognizedLanguage => include_str!("../docs/diagnostics/MDLIT102.md"),
+            Self::UnknownMetadataField => include_str!("../docs/diagnostics/MDLIT103.md"),
+        }
     }
 }
 
@@ -237,6 +271,8 @@ impl Diagnostic {
             DiagnosticCode::LanguageMismatch => Some("language mismatch"),
             DiagnosticCode::Cycle => Some("cycle closes here"),
             DiagnosticCode::OnceMultipleUse => Some("referenced again here"),
+            DiagnosticCode::UnusedBlock => Some("unused block"),
+            DiagnosticCode::UnrecognizedLanguage => Some("unrecognized language tag fallback"),
             DiagnosticCode::UnknownMetadataField => Some("unknown metadata field"),
             _ => None,
         }
@@ -354,6 +390,62 @@ fn write_concise_diagnostic(
     }
 }
 
+fn visible_width(s: &str) -> usize {
+    let mut width = 0;
+    let mut in_escape = false;
+    for c in s.chars() {
+        if c == '\x1b' {
+            in_escape = true;
+        } else if in_escape {
+            if c.is_ascii_alphabetic() {
+                in_escape = false;
+            }
+        } else {
+            width += 1;
+        }
+    }
+    width
+}
+
+/// Work around an upstream codespan-reporting limitation where context lines
+/// added via `after_label_lines` with more digits than the labeled line (e.g. 9 -> 10)
+/// cause line number gutters to misalign.
+pub fn realign_diagnostic_gutters(rendered: &str) -> String {
+    let lines: Vec<&str> = rendered.split('\n').collect();
+    let mut snippet_lines = Vec::new();
+    let mut vis_cols = Vec::new();
+
+    for (idx, line) in lines.iter().enumerate() {
+        for marker in ["│", "┌─", "└─", "·"] {
+            if let Some(pos) = line.find(marker) {
+                let vcol = visible_width(&line[..pos]);
+                snippet_lines.push((idx, vcol));
+                vis_cols.push(vcol);
+                break;
+            }
+        }
+    }
+
+    if vis_cols.is_empty() {
+        return rendered.to_string();
+    }
+
+    let max_col = *vis_cols.iter().max().unwrap_or(&0);
+    if vis_cols.iter().all(|&v| v == max_col) {
+        return rendered.to_string();
+    }
+
+    let mut result_lines: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
+    for (idx, vcol) in snippet_lines {
+        let diff = max_col.saturating_sub(vcol);
+        if diff > 0 {
+            result_lines[idx] = format!("{}{}", " ".repeat(diff), result_lines[idx]);
+        }
+    }
+
+    result_lines.join("\n")
+}
+
 fn write_verbose_diagnostic(
     formatter: &mut fmt::Formatter<'_>,
     diagnostic: &Diagnostic,
@@ -428,7 +520,8 @@ fn write_verbose_diagnostic(
 
     let mut rendered = String::new();
     if term::emit_to_string(&mut rendered, &config, &files, &cs_diagnostic).is_ok() {
-        write!(formatter, "{}", rendered.trim_end_matches('\n'))
+        let aligned = realign_diagnostic_gutters(&rendered);
+        write!(formatter, "{}", aligned.trim_end_matches('\n'))
     } else {
         write_concise_diagnostic(formatter, diagnostic)
     }
@@ -447,7 +540,7 @@ pub fn emit_diagnostic_to_stderr(diagnostic: &Diagnostic, show_spans: bool) {
     use codespan_reporting::files::SimpleFiles;
     use codespan_reporting::term::{
         self,
-        termcolor::{ColorChoice, StandardStream},
+        termcolor::{Buffer, ColorChoice, StandardStream},
         Config,
     };
 
@@ -520,8 +613,18 @@ pub fn emit_diagnostic_to_stderr(diagnostic: &Diagnostic, show_spans: bool) {
     } else {
         ColorChoice::Never
     };
-    let mut writer = StandardStream::stderr(color_choice);
-    if term::emit_to_write_style(&mut writer, &config, &files, &cs_diagnostic).is_err() {
+    let mut buffer = if color_choice == ColorChoice::Never {
+        Buffer::no_color()
+    } else {
+        Buffer::ansi()
+    };
+    if term::emit_to_write_style(&mut buffer, &config, &files, &cs_diagnostic).is_ok() {
+        let rendered = String::from_utf8_lossy(buffer.as_slice());
+        let aligned = realign_diagnostic_gutters(&rendered);
+        let mut writer = StandardStream::stderr(color_choice);
+        use std::io::Write;
+        let _ = write!(writer, "{}", aligned);
+    } else {
         eprintln!("{}", diagnostic.format_with_options(false));
     }
 }
@@ -558,12 +661,177 @@ mod tests {
     fn formats_diagnostics_without_location() {
         let diagnostic = Diagnostic::without_location(
             Severity::Error,
-            DiagnosticCode::InvalidArguments,
-            "missing arguments",
+            DiagnosticCode::NoOutput,
+            "document has no named blocks to emit",
         );
         assert_eq!(
             diagnostic.format_with_options(false),
-            "error[MDLIT013]: missing arguments"
+            "error[MDLIT010]: document has no named blocks to emit"
+        );
+    }
+
+    #[test]
+    fn all_diagnostic_codes_have_non_empty_explanations() {
+        for &code in DiagnosticCode::ALL {
+            let explanation = code.explain();
+            assert!(
+                !explanation.is_empty(),
+                "code {} has empty explain text",
+                code.as_str()
+            );
+            assert!(
+                explanation.starts_with(&format!("# {}:", code.as_str())),
+                "code {} explanation must start with header `# {}:`",
+                code.as_str(),
+                code.as_str(),
+            );
+            assert!(
+                explanation.contains("## Rationale"),
+                "code {} missing Rationale section",
+                code.as_str()
+            );
+            assert!(
+                explanation.contains("## Erroneous Markdown Example"),
+                "code {} missing Example section",
+                code.as_str()
+            );
+            assert!(
+                explanation.contains("## Remediation"),
+                "code {} missing Remediation section",
+                code.as_str()
+            );
+            assert!(
+                explanation.is_ascii(),
+                "code {} explanation must be ASCII only",
+                code.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn severity_mask_matches_code_numbers() {
+        for &code in DiagnosticCode::ALL {
+            let code_str = code.as_str();
+            let num: usize = code_str.strip_prefix("MDLIT").unwrap().parse().unwrap();
+            if code.is_warning() {
+                assert!(
+                    (100..200).contains(&num),
+                    "warning {} must use 1xx mask",
+                    code_str
+                );
+            } else {
+                assert!(num < 100, "error {} must use 0xx mask", code_str);
+            }
+        }
+    }
+
+    #[test]
+    fn diagnostic_docs_trigger_documented_diagnostics() {
+        use crate::parse::parse_document;
+        use crate::resolve::{plan_all_outputs, validate_document};
+        use std::collections::BTreeSet;
+        use std::path::Path;
+
+        let docs_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/diagnostics");
+        let mut found_codes = BTreeSet::new();
+
+        let entries = std::fs::read_dir(&docs_dir)
+            .unwrap_or_else(|e| panic!("failed to read directory {}: {e}", docs_dir.display()));
+
+        for entry in entries {
+            let entry = entry.expect("valid dir entry");
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("md") {
+                continue;
+            }
+
+            let stem = path.file_stem().unwrap().to_str().unwrap().to_string();
+            assert!(
+                stem.starts_with("MDLIT"),
+                "unexpected filename in docs/diagnostics: {stem}"
+            );
+            found_codes.insert(stem.clone());
+
+            let content = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+
+            assert!(content.is_ascii(), "{stem}.md must be ASCII only");
+            assert!(
+                content.starts_with(&format!("# {stem}:")),
+                "{stem}.md must start with `# {stem}:`, got:\n{content}"
+            );
+            assert!(
+                content.contains("## Rationale"),
+                "{stem}.md missing ## Rationale"
+            );
+            assert!(
+                content.contains("## Erroneous Markdown Example"),
+                "{stem}.md missing ## Erroneous Markdown Example"
+            );
+            assert!(
+                content.contains("## Remediation"),
+                "{stem}.md missing ## Remediation"
+            );
+
+            // Execute the document and verify it produces the documented code.
+            let parsed = parse_document(format!("{stem}.md"), &content);
+            let triggered = match parsed {
+                Err(err) => err.diagnostics().iter().any(|d| d.code.as_str() == stem),
+                Ok(doc) => {
+                    if doc.warnings.iter().any(|w| w.code.as_str() == stem) {
+                        true
+                    } else {
+                        match validate_document(&doc) {
+                            Err(err) => err.diagnostics().iter().any(|d| d.code.as_str() == stem),
+                            Ok(report) => {
+                                if report.warnings.iter().any(|w| w.code.as_str() == stem) {
+                                    true
+                                } else {
+                                    match plan_all_outputs(&doc) {
+                                        Ok(outputs) => {
+                                            if stem == "MDLIT010" {
+                                                outputs.is_empty()
+                                            } else if stem == "MDLIT012" {
+                                                outputs.len() > 1
+                                            } else {
+                                                outputs.iter().any(|out| {
+                                                    out.warnings
+                                                        .iter()
+                                                        .any(|w| w.code.as_str() == stem)
+                                                })
+                                            }
+                                        }
+                                        Err(err) => err
+                                            .diagnostics()
+                                            .iter()
+                                            .any(|d| d.code.as_str() == stem),
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+
+            assert!(
+                triggered,
+                "docs/diagnostics/{stem}.md did not trigger its documented diagnostic {stem}"
+            );
+        }
+
+        // Verify two-way completeness: every DiagnosticCode::ALL has a file
+        for &code in DiagnosticCode::ALL {
+            assert!(
+                found_codes.contains(code.as_str()),
+                "DiagnosticCode::{} is missing its docs/diagnostics/{}.md file",
+                code.as_str(),
+                code.as_str()
+            );
+        }
+        assert_eq!(
+            found_codes.len(),
+            DiagnosticCode::ALL.len(),
+            "mismatch between docs/diagnostics count and DiagnosticCode::ALL"
         );
     }
 }

@@ -11,4 +11,4 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
-mdlit-core = { path = "../mdlit-core" }
+mdlit-core = { path = "../mdlit-core", version = "0.1.0" }

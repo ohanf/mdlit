@@ -198,6 +198,8 @@ pub fn canonical_language(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "py" | "py3" | "python3" => "python".to_string(),
         "rs" => "rust".to_string(),
+        "js" => "javascript".to_string(),
+        "ts" => "typescript".to_string(),
         other => other.to_string(),
     }
 }

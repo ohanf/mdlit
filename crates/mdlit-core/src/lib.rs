@@ -8,6 +8,6 @@ pub use diagnostics::{
 };
 pub use parse::{canonical_language, parse_document, Block, BlockRole, Document, Reference};
 pub use resolve::{
-    emit_document, language_suffix, plan_all_outputs, validate_document, LanguageOutput,
-    Resolution, ValidationReport,
+    emit_document, is_known_language, is_recognized_language, language_suffix, plan_all_outputs,
+    validate_document, LanguageOutput, Resolution, ValidationReport,
 };
