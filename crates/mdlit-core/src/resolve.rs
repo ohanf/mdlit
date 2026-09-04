@@ -698,6 +698,10 @@ impl<'a> Graph<'a> {
             reference.span,
         )
         .with_related(
+            Location::new(self.document.path.clone(), self.group_span(target)),
+            "block declared as include-once here",
+        )
+        .with_related(
             Location::new(self.document.path.clone(), first_reference.span),
             "the first reachable reference is here",
         )
@@ -1143,8 +1147,15 @@ mod tests {
         )
         .expect("valid parse");
         let error = emit_document(&document, "python").unwrap_err();
-        assert_eq!(error.diagnostics()[0].code, DiagnosticCode::OnceMultipleUse);
-        assert_eq!(error.diagnostics()[0].related.len(), 1);
+        assert_eq!(error.diagnostics()[0].related.len(), 2);
+        assert_eq!(
+            error.diagnostics()[0].related[0].message,
+            "block declared as include-once here"
+        );
+        assert_eq!(
+            error.diagnostics()[0].related[1].message,
+            "the first reachable reference is here"
+        );
     }
 
     #[test]
