@@ -10,32 +10,62 @@ use crate::diagnostics::{Diagnostic, Span};
 #[cfg_attr(feature = "frontmatter", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "frontmatter", serde(default))]
 pub struct MdlitConfig {
-    /// Target output file or destination directory (used by emit when `-o` is omitted).
-    pub output: Option<String>,
-    /// Target language filter / selection.
-    pub language: Option<String>,
-    /// Whether warnings should be denied / treated as errors.
-    pub deny_warnings: Option<bool>,
-    /// Whether diagnostic excerpts and caret spans should be included in diagnostics.
-    pub diagnostic_spans: Option<bool>,
-    /// Custom language tag to file extension mappings (e.g. "custom_dsl" -> ".dsl").
-    pub extensions: BTreeMap<String, String>,
+    output: Option<String>,
+    language: Option<String>,
+    deny_warnings: Option<bool>,
+    diagnostic_spans: Option<bool>,
+    extensions: BTreeMap<String, String>,
 }
 
 impl MdlitConfig {
-    /// Return the configured extension for a language tag, if any.
-    pub fn extension_for(&self, language: &str) -> Option<&str> {
-        self.extensions.get(language).map(String::as_str)
+    /// Create a new builder for constructing an `MdlitConfig`.
+    pub fn builder() -> MdlitConfigBuilder {
+        MdlitConfigBuilder::default()
     }
 
-    /// Whether warnings should be treated as fatal errors.
+    /// Target output file or destination directory.
+    pub fn output(&self) -> Option<&str> {
+        self.output.as_deref()
+    }
+
+    /// Target language filter / selection.
+    pub fn language(&self) -> Option<&str> {
+        self.language.as_deref()
+    }
+
+    /// Whether warnings should be denied / treated as errors, if specified.
+    pub fn deny_warnings(&self) -> Option<bool> {
+        self.deny_warnings
+    }
+
+    /// Whether warnings should be treated as fatal errors (defaults to `false`).
     pub fn should_deny_warnings(&self) -> bool {
         self.deny_warnings.unwrap_or(false)
+    }
+
+    /// Whether diagnostic excerpts and caret spans should be included, if specified.
+    pub fn diagnostic_spans(&self) -> Option<bool> {
+        self.diagnostic_spans
     }
 
     /// Whether diagnostic excerpts and caret spans should be displayed (defaults to `true`).
     pub fn show_spans(&self) -> bool {
         self.diagnostic_spans.unwrap_or(true)
+    }
+
+    /// Custom language tag to file extension mappings.
+    pub fn extensions(&self) -> &BTreeMap<String, String> {
+        &self.extensions
+    }
+
+    /// Return the configured extension for a language tag, if any.
+    pub fn extension_for(&self, language: &str) -> Option<&str> {
+        self.extensions.get(language).map(String::as_str)
+    }
+
+    /// Check if a custom extension mapping exists for a language tag.
+    pub fn has_extension(&self, language: &str) -> bool {
+        self.extensions.contains_key(language)
     }
 
     /// Merges another configuration onto `self`. Values in `other` take precedence
@@ -63,6 +93,77 @@ impl MdlitConfig {
     }
 }
 
+/// Builder for constructing an [`MdlitConfig`].
+#[derive(Debug, Clone, Default)]
+pub struct MdlitConfigBuilder {
+    config: MdlitConfig,
+}
+
+impl MdlitConfigBuilder {
+    /// Create a new builder.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the target output file or destination directory.
+    pub fn output(mut self, output: impl Into<String>) -> Self {
+        self.config.output = Some(output.into());
+        self
+    }
+
+    /// Set the target language filter.
+    pub fn language(mut self, language: impl Into<String>) -> Self {
+        self.config.language = Some(language.into());
+        self
+    }
+
+    /// Set whether warnings should be treated as fatal errors.
+    pub fn deny_warnings(mut self, deny: bool) -> Self {
+        self.config.deny_warnings = Some(deny);
+        self
+    }
+
+    /// Set whether diagnostic excerpts and caret spans should be displayed.
+    pub fn diagnostic_spans(mut self, spans: bool) -> Self {
+        self.config.diagnostic_spans = Some(spans);
+        self
+    }
+
+    /// Add a custom language extension mapping. Suffix is normalized to ensure a leading dot.
+    pub fn extension(mut self, language: impl Into<String>, suffix: impl Into<String>) -> Self {
+        let mut s = suffix.into();
+        if !s.starts_with('.') {
+            s = format!(".{s}");
+        }
+        self.config.extensions.insert(language.into(), s);
+        self
+    }
+
+    /// Add multiple custom language extension mappings.
+    pub fn extensions<I, K, V>(mut self, extensions: I) -> Self
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: Into<String>,
+        V: Into<String>,
+    {
+        for (lang, ext) in extensions {
+            self = self.extension(lang, ext);
+        }
+        self
+    }
+
+    /// Build the configured [`MdlitConfig`].
+    pub fn build(self) -> MdlitConfig {
+        self.config
+    }
+}
+
+impl From<MdlitConfig> for MdlitConfigBuilder {
+    fn from(config: MdlitConfig) -> Self {
+        Self { config }
+    }
+}
+
 /// Parse YAML frontmatter text into an `MdlitConfig`, recording warnings for any issues.
 #[cfg(feature = "frontmatter")]
 pub fn parse_frontmatter(
@@ -71,7 +172,7 @@ pub fn parse_frontmatter(
     span: Span,
     warnings: &mut Vec<Diagnostic>,
 ) -> MdlitConfig {
-    let parsed: serde_yaml::Value = match serde_yaml::from_str(yaml_text) {
+    let parsed: yaml_serde::Value = match yaml_serde::from_str(yaml_text) {
         Ok(v) => v,
         Err(err) => {
             warnings.push(Diagnostic::warning(
@@ -85,8 +186,8 @@ pub fn parse_frontmatter(
     };
 
     let mapping = match parsed {
-        serde_yaml::Value::Mapping(m) => m,
-        serde_yaml::Value::Null => return MdlitConfig::default(),
+        yaml_serde::Value::Mapping(m) => m,
+        yaml_serde::Value::Null => return MdlitConfig::default(),
         _ => {
             warnings.push(Diagnostic::warning(
                 DiagnosticCode::MalformedFrontmatter,
@@ -98,15 +199,15 @@ pub fn parse_frontmatter(
         }
     };
 
-    let mdlit_key = serde_yaml::Value::String("mdlit".to_string());
+    let mdlit_key = yaml_serde::Value::String("mdlit".to_string());
     let mdlit_val = match mapping.get(&mdlit_key) {
         Some(val) => val,
         None => return MdlitConfig::default(),
     };
 
     let mdlit_map = match mdlit_val {
-        serde_yaml::Value::Mapping(m) => m,
-        serde_yaml::Value::Null => return MdlitConfig::default(),
+        yaml_serde::Value::Mapping(m) => m,
+        yaml_serde::Value::Null => return MdlitConfig::default(),
         _ => {
             warnings.push(Diagnostic::warning(
                 DiagnosticCode::MalformedFrontmatter,
@@ -118,7 +219,7 @@ pub fn parse_frontmatter(
         }
     };
 
-    let mut config = MdlitConfig::default();
+    let mut builder = MdlitConfig::builder();
 
     for (k, v) in mdlit_map {
         let key_str = match k.as_str() {
@@ -136,7 +237,7 @@ pub fn parse_frontmatter(
 
         match key_str {
             "output" => match v.as_str() {
-                Some(s) => config.output = Some(s.to_string()),
+                Some(s) => builder = builder.output(s),
                 None => warnings.push(Diagnostic::warning(
                     DiagnosticCode::MalformedFrontmatter,
                     "field `output` in `mdlit` frontmatter must be a string",
@@ -145,7 +246,7 @@ pub fn parse_frontmatter(
                 )),
             },
             "language" => match v.as_str() {
-                Some(s) => config.language = Some(s.to_string()),
+                Some(s) => builder = builder.language(s),
                 None => warnings.push(Diagnostic::warning(
                     DiagnosticCode::MalformedFrontmatter,
                     "field `language` in `mdlit` frontmatter must be a string",
@@ -154,7 +255,7 @@ pub fn parse_frontmatter(
                 )),
             },
             "deny_warnings" | "deny-warnings" => match v.as_bool() {
-                Some(b) => config.deny_warnings = Some(b),
+                Some(b) => builder = builder.deny_warnings(b),
                 None => warnings.push(Diagnostic::warning(
                     DiagnosticCode::MalformedFrontmatter,
                     "field `deny_warnings` in `mdlit` frontmatter must be a boolean",
@@ -164,7 +265,7 @@ pub fn parse_frontmatter(
             },
             "diagnostic_spans" | "diagnostic-spans" | "show_spans" | "show-spans" => {
                 match v.as_bool() {
-                    Some(b) => config.diagnostic_spans = Some(b),
+                    Some(b) => builder = builder.diagnostic_spans(b),
                     None => warnings.push(Diagnostic::warning(
                         DiagnosticCode::MalformedFrontmatter,
                         "field `diagnostic_spans` in `mdlit` frontmatter must be a boolean",
@@ -180,12 +281,7 @@ pub fn parse_frontmatter(
                         let ext = ext_v.as_str();
                         match (lang, ext) {
                             (Some(l), Some(e)) => {
-                                let normalized = if e.starts_with('.') {
-                                    e.to_string()
-                                } else {
-                                    format!(".{e}")
-                                };
-                                config.extensions.insert(l.to_string(), normalized);
+                                builder = builder.extension(l, e);
                             }
                             _ => {
                                 warnings.push(Diagnostic::warning(
@@ -216,7 +312,7 @@ pub fn parse_frontmatter(
         }
     }
 
-    config
+    builder.build()
 }
 
 /// Fallback when `frontmatter` feature is not enabled: frontmatter is ignored.
@@ -253,19 +349,13 @@ mdlit:
         #[cfg(feature = "frontmatter")]
         {
             assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
-            assert_eq!(config.output.as_deref(), Some("dist/bundle.py"));
-            assert_eq!(config.language.as_deref(), Some("python"));
-            assert_eq!(config.deny_warnings, Some(true));
-            assert_eq!(config.diagnostic_spans, Some(false));
+            assert_eq!(config.output(), Some("dist/bundle.py"));
+            assert_eq!(config.language(), Some("python"));
+            assert_eq!(config.deny_warnings(), Some(true));
+            assert_eq!(config.diagnostic_spans(), Some(false));
             assert!(!config.show_spans());
-            assert_eq!(
-                config.extensions.get("custom_dsl").map(String::as_str),
-                Some(".dsl")
-            );
-            assert_eq!(
-                config.extensions.get("lua").map(String::as_str),
-                Some(".lua")
-            );
+            assert_eq!(config.extension_for("custom_dsl"), Some(".dsl"));
+            assert_eq!(config.extension_for("lua"), Some(".lua"));
         }
         #[cfg(not(feature = "frontmatter"))]
         {
@@ -317,7 +407,7 @@ mdlit:
         {
             assert_eq!(warnings.len(), 1);
             assert_eq!(warnings[0].code, DiagnosticCode::UnknownFrontmatterField);
-            assert_eq!(config.output.as_deref(), Some("foo.py"));
+            assert_eq!(config.output(), Some("foo.py"));
         }
         #[cfg(not(feature = "frontmatter"))]
         {
@@ -327,29 +417,28 @@ mdlit:
 
     #[test]
     fn merge_overrides_specified_fields_and_preserves_unspecified() {
-        let mut base = MdlitConfig {
-            output: Some("base.py".to_string()),
-            language: Some("python".to_string()),
-            deny_warnings: Some(false),
-            diagnostic_spans: Some(true),
-            extensions: [("dsl".to_string(), ".dsl".to_string())].into(),
-        };
+        let mut base = MdlitConfig::builder()
+            .output("base.py")
+            .language("python")
+            .deny_warnings(false)
+            .diagnostic_spans(true)
+            .extension("dsl", ".dsl")
+            .build();
 
-        let override_config = MdlitConfig {
-            output: Some("override.py".to_string()),
-            language: None,
-            deny_warnings: Some(true),
-            diagnostic_spans: Some(false),
-            extensions: [("custom".to_string(), ".cst".to_string())].into(),
-        };
+        let override_config = MdlitConfig::builder()
+            .output("override.py")
+            .deny_warnings(true)
+            .diagnostic_spans(false)
+            .extension("custom", ".cst")
+            .build();
 
         base.merge(override_config);
 
-        assert_eq!(base.output.as_deref(), Some("override.py"));
-        assert_eq!(base.language.as_deref(), Some("python"));
-        assert_eq!(base.deny_warnings, Some(true));
+        assert_eq!(base.output(), Some("override.py"));
+        assert_eq!(base.language(), Some("python"));
+        assert_eq!(base.deny_warnings(), Some(true));
         assert!(base.should_deny_warnings());
-        assert_eq!(base.diagnostic_spans, Some(false));
+        assert_eq!(base.diagnostic_spans(), Some(false));
         assert!(!base.show_spans());
         assert_eq!(base.extension_for("dsl"), Some(".dsl"));
         assert_eq!(base.extension_for("custom"), Some(".cst"));
@@ -357,13 +446,12 @@ mdlit:
 
     #[test]
     fn empty_merge_does_not_alter_config() {
-        let base = MdlitConfig {
-            output: Some("main.py".to_string()),
-            language: Some("python".to_string()),
-            deny_warnings: Some(false),
-            diagnostic_spans: None,
-            extensions: [("py".to_string(), ".py".to_string())].into(),
-        };
+        let base = MdlitConfig::builder()
+            .output("main.py")
+            .language("python")
+            .deny_warnings(false)
+            .extension("py", ".py")
+            .build();
 
         let merged = base.clone().merged(MdlitConfig::default());
         assert_eq!(base, merged);

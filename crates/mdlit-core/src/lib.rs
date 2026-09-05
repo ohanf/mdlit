@@ -3,7 +3,7 @@ mod diagnostics;
 mod parse;
 mod resolve;
 
-pub use config::MdlitConfig;
+pub use config::{MdlitConfig, MdlitConfigBuilder};
 
 pub use diagnostics::{
     emit_diagnostic_to_stderr, emit_error_to_stderr, Diagnostic, DiagnosticCode, LitError,

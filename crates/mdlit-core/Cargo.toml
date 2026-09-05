@@ -8,7 +8,7 @@ include = ["src/**/*", "Cargo.toml", "docs/diagnostics/**/*"]
 
 [features]
 default = ["frontmatter", "graph"]
-frontmatter = ["dep:serde", "dep:serde_yaml"]
+frontmatter = ["dep:serde", "dep:yaml_serde"]
 graph = []
 
 [dependencies]
@@ -16,5 +16,5 @@ codespan-reporting = "0.13"
 pulldown-cmark = "0.13"
 toml = "0.8"
 serde = { version = "1.0", features = ["derive"], optional = true }
-serde_yaml = { version = "0.9", optional = true }
+yaml_serde = { version = "0.10", optional = true }
 

@@ -93,7 +93,7 @@ pub fn emit_document(document: &Document, language: &str) -> Result<Resolution, 
 pub fn plan_all_outputs(document: &Document) -> Result<Vec<LanguageOutput>, LitError> {
     let graph = Graph::build(document)?;
     let mut outputs = Vec::new();
-    let target_languages: Vec<String> = if let Some(ref target) = document.config.language {
+    let target_languages: Vec<String> = if let Some(target) = document.config.language() {
         let canonical = canonical_language(target);
         if graph.languages().contains(&canonical) {
             vec![canonical]
@@ -108,9 +108,8 @@ pub fn plan_all_outputs(document: &Document) -> Result<Vec<LanguageOutput>, LitE
         let resolution = graph.emit(&language)?;
         let suffix = document
             .config
-            .extensions
-            .get(&language)
-            .cloned()
+            .extension_for(&language)
+            .map(str::to_string)
             .unwrap_or_else(|| language_suffix(&language));
         outputs.push(LanguageOutput {
             language,
@@ -851,7 +850,7 @@ impl<'a> Graph<'a> {
     fn unrecognized_language_warning(&self, language: &str) -> Option<Diagnostic> {
         if language.is_empty()
             || is_recognized_language(language)
-            || self.document.config.extensions.contains_key(language)
+            || self.document.config.has_extension(language)
         {
             return None;
         }
