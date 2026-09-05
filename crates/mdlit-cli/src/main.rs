@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 use mdlit_core::{
     emit_diagnostic_to_stderr, emit_error_to_stderr, parse_document, plan_all_outputs,
-    validate_document, Diagnostic, DiagnosticCode, LitError, Severity,
+    validate_document, Diagnostic, DiagnosticCode, Document, LitError, MdlitConfig, Severity,
 };
 
 #[derive(Parser, Debug)]
@@ -124,6 +124,46 @@ struct EmitArgs {
     no_diagnostic_spans: bool,
 }
 
+impl From<&CheckArgs> for MdlitConfig {
+    fn from(args: &CheckArgs) -> Self {
+        Self {
+            output: None,
+            language: None,
+            deny_warnings: if args.deny_warnings { Some(true) } else { None },
+            diagnostic_spans: if args.no_diagnostic_spans {
+                Some(false)
+            } else {
+                None
+            },
+            extensions: std::collections::BTreeMap::new(),
+        }
+    }
+}
+
+impl From<&EmitArgs> for MdlitConfig {
+    fn from(args: &EmitArgs) -> Self {
+        Self {
+            output: args.output.clone(),
+            language: None,
+            deny_warnings: if args.deny_warnings { Some(true) } else { None },
+            diagnostic_spans: if args.no_diagnostic_spans {
+                Some(false)
+            } else {
+                None
+            },
+            extensions: std::collections::BTreeMap::new(),
+        }
+    }
+}
+
+fn load_document(path: &str, cli_config: MdlitConfig) -> Result<Document, CliError> {
+    let source = read_source(path).map_err(CliError::message)?;
+    let mut document = parse_document(path, &source)
+        .map_err(|e| CliError::diagnostic(e, cli_config.show_spans()))?;
+    document.config.merge(cli_config);
+    Ok(document)
+}
+
 enum CliError {
     Diagnostic(LitError, bool),
     Message(String),
@@ -197,13 +237,11 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, CliError> {
     match command {
         Commands::Explain(args) => handle_explain(&args.code),
         Commands::Check(args) => {
-            let show_spans = !args.no_diagnostic_spans;
-            let source = read_source(&args.path).map_err(CliError::message)?;
-            let document = parse_document(&args.path, &source)
-                .map_err(|e| CliError::diagnostic(e, show_spans))?;
+            let document = load_document(&args.path, (&args).into())?;
+            let show_spans = document.config.show_spans();
             let report =
                 validate_document(&document).map_err(|e| CliError::diagnostic(e, show_spans))?;
-            if args.deny_warnings && !report.warnings.is_empty() {
+            if document.config.should_deny_warnings() && !report.warnings.is_empty() {
                 return Err(CliError::diagnostic(
                     warnings_as_errors(&report.warnings),
                     show_spans,
@@ -213,107 +251,108 @@ fn run(arguments: Vec<String>) -> Result<ExitCode, CliError> {
             Ok(ExitCode::SUCCESS)
         }
         Commands::Emit(args) => {
-            let show_spans = !args.no_diagnostic_spans;
-            let source = read_source(&args.path).map_err(CliError::message)?;
-            let document = parse_document(&args.path, &source)
-                .map_err(|e| CliError::diagnostic(e, show_spans))?;
+            let document = load_document(&args.path, (&args).into())?;
+            let show_spans = document.config.show_spans();
+            let outputs =
+                plan_all_outputs(&document).map_err(|e| CliError::diagnostic(e, show_spans))?;
+            if outputs.is_empty() {
+                return Err(CliError::diagnostic(
+                    LitError::from_diagnostic(Diagnostic::without_location(
+                        Severity::Error,
+                        DiagnosticCode::NoOutput,
+                        "document has no named blocks to emit",
+                    )),
+                    show_spans,
+                ));
+            }
 
-            if let Some(ref output_basename) = args.output {
-                // -o mode: write one file per language
-                let outputs =
-                    plan_all_outputs(&document).map_err(|e| CliError::diagnostic(e, show_spans))?;
-                if outputs.is_empty() {
-                    return Err(CliError::diagnostic(
-                        LitError::from_diagnostic(Diagnostic::without_location(
-                            Severity::Error,
-                            DiagnosticCode::NoOutput,
-                            "document has no named blocks to emit",
-                        )),
-                        show_spans,
-                    ));
-                }
+            if document.config.output.is_none() && outputs.len() > 1 {
+                let langs: Vec<_> = outputs.iter().map(|o| o.language.as_str()).collect();
+                return Err(CliError::diagnostic(
+                    LitError::from_diagnostic(Diagnostic::without_location(
+                        Severity::Error,
+                        DiagnosticCode::MultipleOutputs,
+                        format!(
+                            "document contains multiple languages ({}); use -o to write one file per language",
+                            langs.join(", ")
+                        ),
+                    )),
+                    show_spans,
+                ));
+            }
 
-                let base_path = if output_basename.is_empty() {
-                    Path::new(&args.path).with_extension("")
-                } else {
-                    Path::new(output_basename).to_path_buf()
-                };
+            let all_warnings: Vec<Diagnostic> = outputs
+                .iter()
+                .flat_map(|output| output.warnings.iter().cloned())
+                .collect();
 
-                let mut all_warnings = Vec::new();
-                for output in &outputs {
-                    all_warnings.extend(output.warnings.iter().cloned());
-                }
+            if document.config.should_deny_warnings() && !all_warnings.is_empty() {
+                return Err(CliError::diagnostic(
+                    warnings_as_errors(&all_warnings),
+                    show_spans,
+                ));
+            }
+            print_warnings(&all_warnings, show_spans);
 
-                if args.deny_warnings && !all_warnings.is_empty() {
-                    return Err(CliError::diagnostic(
-                        warnings_as_errors(&all_warnings),
-                        show_spans,
-                    ));
-                }
-                print_warnings(&all_warnings, show_spans);
-
-                let parent = base_path.parent();
-                let stem = base_path
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("output");
-
-                for output in &outputs {
-                    let filename = format!("{}{}", stem, output.suffix);
-                    let out_path = if let Some(dir) = parent {
-                        if dir.as_os_str().is_empty() {
-                            PathBuf::from(&filename)
-                        } else {
-                            dir.join(&filename)
+            if let Some(ref output_dest) = document.config.output {
+                if outputs.len() == 1
+                    && !output_dest.is_empty()
+                    && (output_dest.ends_with(&outputs[0].suffix)
+                        || Path::new(output_dest).extension().is_some())
+                {
+                    // Exact filename destination for single output stream
+                    let out_path = PathBuf::from(output_dest);
+                    if let Some(parent) = out_path.parent() {
+                        if !parent.as_os_str().is_empty() {
+                            let _ = fs::create_dir_all(parent);
                         }
-                    } else {
-                        PathBuf::from(&filename)
-                    };
-                    fs::write(&out_path, &output.source).map_err(|error| {
+                    }
+                    fs::write(&out_path, &outputs[0].source).map_err(|error| {
                         CliError::message(format!(
                             "error: could not write `{}`: {error}",
                             out_path.display()
                         ))
                     })?;
+                } else {
+                    let base_path = if output_dest.is_empty() {
+                        Path::new(&args.path).with_extension("")
+                    } else {
+                        Path::new(output_dest).to_path_buf()
+                    };
+
+                    let parent = base_path.parent();
+                    let stem = base_path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("output");
+
+                    for output in &outputs {
+                        let filename = format!("{}{}", stem, output.suffix);
+                        let out_path = if let Some(dir) = parent {
+                            if dir.as_os_str().is_empty() {
+                                PathBuf::from(&filename)
+                            } else {
+                                dir.join(&filename)
+                            }
+                        } else {
+                            PathBuf::from(&filename)
+                        };
+                        if let Some(p) = out_path.parent() {
+                            if !p.as_os_str().is_empty() {
+                                let _ = fs::create_dir_all(p);
+                            }
+                        }
+                        fs::write(&out_path, &output.source).map_err(|error| {
+                            CliError::message(format!(
+                                "error: could not write `{}`: {error}",
+                                out_path.display()
+                            ))
+                        })?;
+                    }
                 }
                 Ok(ExitCode::SUCCESS)
             } else {
-                // stdout mode: must be exactly one language
-                let outputs =
-                    plan_all_outputs(&document).map_err(|e| CliError::diagnostic(e, show_spans))?;
-                if outputs.is_empty() {
-                    return Err(CliError::diagnostic(
-                        LitError::from_diagnostic(Diagnostic::without_location(
-                            Severity::Error,
-                            DiagnosticCode::NoOutput,
-                            "document has no named blocks to emit",
-                        )),
-                        show_spans,
-                    ));
-                }
-                if outputs.len() > 1 {
-                    let langs: Vec<_> = outputs.iter().map(|o| o.language.as_str()).collect();
-                    return Err(CliError::diagnostic(
-                        LitError::from_diagnostic(Diagnostic::without_location(
-                            Severity::Error,
-                            DiagnosticCode::MultipleOutputs,
-                            format!(
-                                "document contains multiple languages ({}); use -o to write one file per language",
-                                langs.join(", ")
-                            ),
-                        )),
-                        show_spans,
-                    ));
-                }
-                let output = &outputs[0];
-                if args.deny_warnings && !output.warnings.is_empty() {
-                    return Err(CliError::diagnostic(
-                        warnings_as_errors(&output.warnings),
-                        show_spans,
-                    ));
-                }
-                print_warnings(&output.warnings, show_spans);
-                print!("{}", output.source);
+                print!("{}", outputs[0].source);
                 Ok(ExitCode::SUCCESS)
             }
         }

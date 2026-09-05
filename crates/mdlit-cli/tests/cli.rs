@@ -895,3 +895,163 @@ fn explain_all_codes_succeed_via_cli() {
         assert!(stdout.contains("## Remediation"));
     }
 }
+
+#[test]
+fn emit_uses_frontmatter_output_destination() {
+    let temp = std::env::temp_dir().join(format!("mdlit-fm-dest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).expect("create temp dir");
+
+    let target = temp.join("frontmatter_target.py");
+    let doc_path = temp.join("doc.md");
+    let doc_content = format!(
+        "---\ntitle: Dynamic\nmdlit:\n  output: {}\n---\n\n```python $main\nprint(\"auto-dest\")\n```\n",
+        target.display()
+    );
+    std::fs::write(&doc_path, doc_content).expect("write doc");
+
+    let output = binary()
+        .args(["emit", doc_path.to_str().unwrap()])
+        .output()
+        .expect("run mdlit");
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("read emitted file"),
+        "print(\"auto-dest\")\n"
+    );
+    let _ = std::fs::remove_dir_all(&temp);
+}
+
+#[test]
+fn check_warns_on_malformed_frontmatter_and_fails_when_denied() {
+    let check = binary()
+        .args([
+            "check",
+            fixture_document("frontmatter-malformed.md")
+                .to_str()
+                .unwrap(),
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(check.status.success());
+    let stderr = String::from_utf8_lossy(&check.stderr);
+    assert!(stderr.contains("warning[MDLIT104]:"), "stderr: {stderr}");
+
+    let denied = binary()
+        .args([
+            "check",
+            fixture_document("frontmatter-malformed.md")
+                .to_str()
+                .unwrap(),
+            "--deny-warnings",
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(!denied.status.success());
+    let denied_stderr = String::from_utf8_lossy(&denied.stderr);
+    assert!(denied_stderr.contains("MDLIT104"));
+}
+
+#[test]
+fn check_respects_document_deny_warnings() {
+    let check = binary()
+        .args([
+            "check",
+            fixture_document("frontmatter-unknown-field.md")
+                .to_str()
+                .unwrap(),
+        ])
+        .output()
+        .expect("run mdlit");
+
+    assert!(
+        !check.status.success(),
+        "should fail because deny_warnings is true in frontmatter"
+    );
+    let stderr = String::from_utf8_lossy(&check.stderr);
+    assert!(
+        stderr.contains("error[MDLIT105]: warning denied: unknown field"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn frontmatter_custom_extension_suppresses_unrecognized_language_warning() {
+    let temp = std::env::temp_dir().join(format!("mdlit-fm-cust-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).expect("create temp dir");
+
+    let doc_path = temp.join("custom.md");
+    let doc_content = r#"---
+mdlit:
+  extensions:
+    my_dsl: .mydsl
+---
+
+```my_dsl $main
+entrypoint
+```
+"#;
+    std::fs::write(&doc_path, doc_content).expect("write doc");
+
+    let output = binary()
+        .args(["emit", doc_path.to_str().unwrap()])
+        .output()
+        .expect("run mdlit");
+
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("MDLIT102"),
+        "MDLIT102 should be suppressed: {stderr}"
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "entrypoint\n");
+    let _ = std::fs::remove_dir_all(&temp);
+}
+
+#[test]
+fn frontmatter_diagnostic_spans_false_omits_snippets_and_carets() {
+    let temp = std::env::temp_dir().join(format!("mdlit-fm-spans-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).expect("create temp dir");
+
+    let doc_path = temp.join("no_spans.md");
+    let doc_content = r#"---
+mdlit:
+  diagnostic_spans: false
+---
+
+```python $[unused]
+x = 1
+```
+
+```python $main
+print("hello")
+```
+"#;
+    std::fs::write(&doc_path, doc_content).expect("write doc");
+
+    let output = binary()
+        .args(["emit", doc_path.to_str().unwrap()])
+        .output()
+        .expect("run mdlit");
+
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("warning[MDLIT101]"), "stderr: {stderr}");
+    // Verify it is concise single-line (contains path:line:col but NO caret line or gutter '|')
+    assert!(!stderr.contains('|'), "should not contain gutter: {stderr}");
+    assert!(!stderr.contains('^'), "should not contain caret: {stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "print(\"hello\")\n"
+    );
+    let _ = std::fs::remove_dir_all(&temp);
+}

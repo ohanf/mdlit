@@ -442,15 +442,15 @@ workflow.
 
 ### 24b. Add document-level YAML frontmatter configuration
 
-- [ ] Parse optional opening `---` YAML frontmatter block at byte offset 0 of Markdown documents.
-- [ ] Extract `mdlit:` namespace configuration: `output` (default output file), `language`,
-  `deny_warnings`.
-- [ ] Integrate with `emit`: use `mdlit.output` as the default destination when `-o` is omitted
+- [x] Parse optional opening `---` YAML frontmatter block at byte offset 0 of Markdown documents.
+- [x] Extract `mdlit:` namespace configuration: `output` (default output file), `language`,
+  `deny_warnings`, and `extensions` mapping behind default feature `frontmatter`.
+- [x] Integrate with `emit`: use `mdlit.output` as the default destination when `-o` is omitted
   and the document contains an explicit or inferred single stream.
-- [ ] Integrate with `check`: respect document-level `deny_warnings`.
-- [ ] Ensure external frontmatter keys (`title`, `description`, `author`) are preserved or
+- [x] Integrate with `check`: respect document-level `deny_warnings`.
+- [x] Ensure external frontmatter keys (`title`, `description`, `author`) are preserved or
   ignored without warnings.
-- [ ] Add unit and CLI integration tests with valid/invalid frontmatter fixtures.
+- [x] Add unit and CLI integration tests with valid/invalid frontmatter fixtures.
 
 ### 25. Add optional inspection artifacts
 

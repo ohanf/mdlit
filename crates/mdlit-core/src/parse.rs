@@ -52,6 +52,7 @@ pub struct Block {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
     pub path: String,
+    pub config: crate::config::MdlitConfig,
     pub blocks: Vec<Block>,
     pub warnings: Vec<Diagnostic>,
 }
@@ -70,6 +71,12 @@ struct Declaration {
     sep: Option<String>,
 }
 
+struct PendingMetadata {
+    start: usize,
+    end: usize,
+    text: String,
+}
+
 struct PendingBlock {
     start: usize,
     end: usize,
@@ -85,10 +92,12 @@ struct PendingBlock {
 /// [`BlockRole::Unnamed`].
 pub fn parse_document(path: impl Into<String>, source: &str) -> Result<Document, LitError> {
     let path = path.into();
+    let mut config = crate::config::MdlitConfig::default();
     let mut blocks = Vec::new();
     let mut diagnostics = Vec::new();
     let mut warnings = Vec::new();
     let mut pending: Option<PendingBlock> = None;
+    let mut pending_metadata: Option<PendingMetadata> = None;
 
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
@@ -96,9 +105,30 @@ pub fn parse_document(path: impl Into<String>, source: &str) -> Result<Document,
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_GFM);
+    options.insert(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
 
     for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
         match event {
+            Event::Start(Tag::MetadataBlock(_)) => {
+                pending_metadata = Some(PendingMetadata {
+                    start: range.start,
+                    end: range.end,
+                    text: String::new(),
+                });
+            }
+            Event::Text(text) if pending_metadata.is_some() => {
+                if let Some(meta) = pending_metadata.as_mut() {
+                    meta.text.push_str(&text);
+                    meta.end = range.end;
+                }
+            }
+            Event::End(TagEnd::MetadataBlock(_)) => {
+                if let Some(meta) = pending_metadata.take() {
+                    let span = span_at(source, meta.start, meta.end);
+                    config =
+                        crate::config::parse_frontmatter(&path, &meta.text, span, &mut warnings);
+                }
+            }
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
                 let body_source_start = opening_body_offset(source, range.start);
                 pending = Some(PendingBlock {
@@ -185,6 +215,7 @@ pub fn parse_document(path: impl Into<String>, source: &str) -> Result<Document,
     if diagnostics.is_empty() {
         Ok(Document {
             path,
+            config,
             blocks,
             warnings,
         })

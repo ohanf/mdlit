@@ -64,6 +64,30 @@ Unnamed fenced blocks remain documentation/example code and are never emitted.
 The core parser and resolver retain source spans and support language-neutral graphs
 and multiple language outputs.
 
+## Document frontmatter configuration
+
+Markdown documents can include optional YAML frontmatter delimited by `---` at the top of the file. Document-level defaults and language mappings are configured under the `mdlit:` namespace:
+
+````markdown
+---
+title: My Tool
+mdlit:
+  output: src/main.rs
+  language: rust
+  deny_warnings: true
+  extensions:
+    my_dsl: .dsl
+---
+````
+
+- `output`: Default output file or directory when running `mdlit emit` without `-o`.
+- `language`: Filter emission to a specific target language.
+- `deny_warnings`: Enforce strict mode (`--deny-warnings`) for `check` and `emit` on this document.
+- `diagnostic_spans`: Whether to show code snippets and caret spans in diagnostics (`true` by default; set `false` for concise single-line locations).
+- `extensions`: Map custom or unrecognized language tags to file extensions, suppressing `MDLIT102` fallback warnings.
+
+Non-`mdlit` frontmatter keys (such as `title`, `author`, `tags`) are standard documentation metadata and are ignored without warnings.
+
 ## Python workflow and security
 
 [`examples/pytest.md`](examples/pytest.md) shows ordinary pytest functions, helper

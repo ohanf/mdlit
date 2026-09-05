@@ -60,6 +60,8 @@ pub enum DiagnosticCode {
     UnusedBlock,
     UnrecognizedLanguage,
     UnknownMetadataField,
+    MalformedFrontmatter,
+    UnknownFrontmatterField,
 }
 
 impl DiagnosticCode {
@@ -79,6 +81,8 @@ impl DiagnosticCode {
         Self::UnusedBlock,
         Self::UnrecognizedLanguage,
         Self::UnknownMetadataField,
+        Self::MalformedFrontmatter,
+        Self::UnknownFrontmatterField,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -98,6 +102,8 @@ impl DiagnosticCode {
             Self::UnusedBlock => "MDLIT101",
             Self::UnrecognizedLanguage => "MDLIT102",
             Self::UnknownMetadataField => "MDLIT103",
+            Self::MalformedFrontmatter => "MDLIT104",
+            Self::UnknownFrontmatterField => "MDLIT105",
         }
     }
 
@@ -122,13 +128,19 @@ impl DiagnosticCode {
             Self::UnusedBlock => "block is unused or unreachable and will be skipped",
             Self::UnrecognizedLanguage => "unrecognized language tag fallback",
             Self::UnknownMetadataField => "unknown field in inline TOML declaration",
+            Self::MalformedFrontmatter => "malformed YAML frontmatter syntax or schema",
+            Self::UnknownFrontmatterField => "unknown field in frontmatter mdlit configuration",
         }
     }
 
     pub const fn is_warning(self) -> bool {
         matches!(
             self,
-            Self::UnusedBlock | Self::UnrecognizedLanguage | Self::UnknownMetadataField
+            Self::UnusedBlock
+                | Self::UnrecognizedLanguage
+                | Self::UnknownMetadataField
+                | Self::MalformedFrontmatter
+                | Self::UnknownFrontmatterField
         )
     }
 
@@ -162,6 +174,8 @@ impl DiagnosticCode {
             Self::UnusedBlock => include_str!("../docs/diagnostics/MDLIT101.md"),
             Self::UnrecognizedLanguage => include_str!("../docs/diagnostics/MDLIT102.md"),
             Self::UnknownMetadataField => include_str!("../docs/diagnostics/MDLIT103.md"),
+            Self::MalformedFrontmatter => include_str!("../docs/diagnostics/MDLIT104.md"),
+            Self::UnknownFrontmatterField => include_str!("../docs/diagnostics/MDLIT105.md"),
         }
     }
 }
@@ -705,6 +719,11 @@ mod tests {
                 content.contains("## Remediation"),
                 "{stem}.md missing ## Remediation"
             );
+
+            #[cfg(not(feature = "frontmatter"))]
+            if stem == "MDLIT104" || stem == "MDLIT105" {
+                continue;
+            }
 
             // Execute the document and verify it produces the documented code.
             let parsed = parse_document(format!("{stem}.md"), &content);

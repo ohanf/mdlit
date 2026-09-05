@@ -93,11 +93,28 @@ pub fn emit_document(document: &Document, language: &str) -> Result<Resolution, 
 pub fn plan_all_outputs(document: &Document) -> Result<Vec<LanguageOutput>, LitError> {
     let graph = Graph::build(document)?;
     let mut outputs = Vec::new();
-    for language in graph.languages() {
+    let target_languages: Vec<String> = if let Some(ref target) = document.config.language {
+        let canonical = canonical_language(target);
+        if graph.languages().contains(&canonical) {
+            vec![canonical]
+        } else {
+            Vec::new()
+        }
+    } else {
+        graph.languages().into_iter().collect()
+    };
+
+    for language in target_languages {
         let resolution = graph.emit(&language)?;
+        let suffix = document
+            .config
+            .extensions
+            .get(&language)
+            .cloned()
+            .unwrap_or_else(|| language_suffix(&language));
         outputs.push(LanguageOutput {
-            language: language.clone(),
-            suffix: language_suffix(&language),
+            language,
+            suffix,
             source: resolution.source,
             warnings: resolution.warnings,
         });
@@ -832,7 +849,10 @@ impl<'a> Graph<'a> {
     }
 
     fn unrecognized_language_warning(&self, language: &str) -> Option<Diagnostic> {
-        if language.is_empty() || is_recognized_language(language) {
+        if language.is_empty()
+            || is_recognized_language(language)
+            || self.document.config.extensions.contains_key(language)
+        {
             return None;
         }
         let span = self

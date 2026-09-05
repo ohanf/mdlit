@@ -1,6 +1,9 @@
+pub mod config;
 mod diagnostics;
 mod parse;
 mod resolve;
+
+pub use config::MdlitConfig;
 
 pub use diagnostics::{
     emit_diagnostic_to_stderr, emit_error_to_stderr, Diagnostic, DiagnosticCode, LitError,
