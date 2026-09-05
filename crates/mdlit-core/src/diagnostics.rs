@@ -390,62 +390,6 @@ fn write_concise_diagnostic(
     }
 }
 
-fn visible_width(s: &str) -> usize {
-    let mut width = 0;
-    let mut in_escape = false;
-    for c in s.chars() {
-        if c == '\x1b' {
-            in_escape = true;
-        } else if in_escape {
-            if c.is_ascii_alphabetic() {
-                in_escape = false;
-            }
-        } else {
-            width += 1;
-        }
-    }
-    width
-}
-
-/// Work around an upstream codespan-reporting limitation where context lines
-/// added via `after_label_lines` with more digits than the labeled line (e.g. 9 -> 10)
-/// cause line number gutters to misalign.
-pub fn realign_diagnostic_gutters(rendered: &str) -> String {
-    let lines: Vec<&str> = rendered.split('\n').collect();
-    let mut snippet_lines = Vec::new();
-    let mut vis_cols = Vec::new();
-
-    for (idx, line) in lines.iter().enumerate() {
-        for marker in ["│", "┌─", "└─", "·"] {
-            if let Some(pos) = line.find(marker) {
-                let vcol = visible_width(&line[..pos]);
-                snippet_lines.push((idx, vcol));
-                vis_cols.push(vcol);
-                break;
-            }
-        }
-    }
-
-    if vis_cols.is_empty() {
-        return rendered.to_string();
-    }
-
-    let max_col = *vis_cols.iter().max().unwrap_or(&0);
-    if vis_cols.iter().all(|&v| v == max_col) {
-        return rendered.to_string();
-    }
-
-    let mut result_lines: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
-    for (idx, vcol) in snippet_lines {
-        let diff = max_col.saturating_sub(vcol);
-        if diff > 0 {
-            result_lines[idx] = format!("{}{}", " ".repeat(diff), result_lines[idx]);
-        }
-    }
-
-    result_lines.join("\n")
-}
-
 fn write_verbose_diagnostic(
     formatter: &mut fmt::Formatter<'_>,
     diagnostic: &Diagnostic,
@@ -520,8 +464,7 @@ fn write_verbose_diagnostic(
 
     let mut rendered = String::new();
     if term::emit_to_string(&mut rendered, &config, &files, &cs_diagnostic).is_ok() {
-        let aligned = realign_diagnostic_gutters(&rendered);
-        write!(formatter, "{}", aligned.trim_end_matches('\n'))
+        write!(formatter, "{}", rendered.trim_end_matches('\n'))
     } else {
         write_concise_diagnostic(formatter, diagnostic)
     }
@@ -540,7 +483,7 @@ pub fn emit_diagnostic_to_stderr(diagnostic: &Diagnostic, show_spans: bool) {
     use codespan_reporting::files::SimpleFiles;
     use codespan_reporting::term::{
         self,
-        termcolor::{Buffer, ColorChoice, StandardStream},
+        termcolor::{ColorChoice, StandardStream},
         Config,
     };
 
@@ -613,18 +556,8 @@ pub fn emit_diagnostic_to_stderr(diagnostic: &Diagnostic, show_spans: bool) {
     } else {
         ColorChoice::Never
     };
-    let mut buffer = if color_choice == ColorChoice::Never {
-        Buffer::no_color()
-    } else {
-        Buffer::ansi()
-    };
-    if term::emit_to_write_style(&mut buffer, &config, &files, &cs_diagnostic).is_ok() {
-        let rendered = String::from_utf8_lossy(buffer.as_slice());
-        let aligned = realign_diagnostic_gutters(&rendered);
-        let mut writer = StandardStream::stderr(color_choice);
-        use std::io::Write;
-        let _ = write!(writer, "{}", aligned);
-    } else {
+    let mut writer = StandardStream::stderr(color_choice);
+    if term::emit_to_write_style(&mut writer, &config, &files, &cs_diagnostic).is_err() {
         eprintln!("{}", diagnostic.format_with_options(false));
     }
 }
