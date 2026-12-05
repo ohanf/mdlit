@@ -6,6 +6,12 @@ members = [
     "crates/mdlit-python",
 ]
 
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/ohanf/mdlit"
+
 # The profile that 'dist' will build with
 [profile.dist]
 inherits = "release"

@@ -1,10 +1,10 @@
 [package]
 name = "mdlit-cli"
-version = "0.1.0"
-edition = "2021"
-license = "MIT"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 description = "Command-line interface for mdlit"
-repository = "https://github.com/ohanf/mdlit"
+repository.workspace = true
 
 [[bin]]
 name = "mdlit"

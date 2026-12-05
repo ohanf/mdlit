@@ -1,10 +1,10 @@
 [package]
 name = "mdlit-core"
-version = "0.1.0"
-edition = "2021"
-license = "MIT"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 description = "Markdown block parsing and source materialization for mdlit"
-repository = "https://github.com/ohanf/mdlit"
+repository.workspace = true
 include = ["src/**/*", "Cargo.toml", "docs/diagnostics/**/*"]
 
 [features]
