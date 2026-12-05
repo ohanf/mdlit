@@ -12,6 +12,11 @@ dependencies = ["pytest>=8,<10"]
 license = { text = "MIT" }
 authors = [{ name = "mdlit contributors" }]
 
+[project.urls]
+Homepage = "https://github.com/ohanf/mdlit"
+Repository = "https://github.com/ohanf/mdlit"
+Issues = "https://github.com/ohanf/mdlit/issues"
+
 [dependency-groups]
 dev = ["maturin>=1.8,<2", "pytest>=8,<10"]
 

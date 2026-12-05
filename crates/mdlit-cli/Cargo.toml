@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 description = "Command-line interface for mdlit"
+repository = "https://github.com/ohanf/mdlit"
 
 [[bin]]
 name = "mdlit"

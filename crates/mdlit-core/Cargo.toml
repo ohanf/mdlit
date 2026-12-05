@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 description = "Markdown block parsing and source materialization for mdlit"
+repository = "https://github.com/ohanf/mdlit"
 include = ["src/**/*", "Cargo.toml", "docs/diagnostics/**/*"]
 
 [features]
