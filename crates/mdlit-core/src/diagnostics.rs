@@ -496,9 +496,8 @@ pub fn emit_diagnostic_to_stderr(diagnostic: &Diagnostic, show_spans: bool) {
     };
     use codespan_reporting::files::SimpleFiles;
     use codespan_reporting::term::{
-        self,
+        self, Config,
         termcolor::{ColorChoice, StandardStream},
-        Config,
     };
 
     let mut files = SimpleFiles::new();

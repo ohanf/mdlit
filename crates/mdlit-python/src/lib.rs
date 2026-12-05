@@ -1,4 +1,4 @@
-use mdlit_core::{emit_document, parse_document, plan_all_outputs, validate_document, LitError};
+use mdlit_core::{LitError, emit_document, parse_document, plan_all_outputs, validate_document};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 

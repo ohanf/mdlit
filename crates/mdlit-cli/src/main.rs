@@ -5,9 +5,9 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use mdlit_core::{
-    emit_diagnostic_to_stderr, emit_error_to_stderr, parse_document, plan_all_outputs,
-    validate_document, Diagnostic, DiagnosticCode, Document, LanguageOutput, LitError, MdlitConfig,
-    MdlitConfigBuilder, Severity,
+    Diagnostic, DiagnosticCode, Document, LanguageOutput, LitError, MdlitConfig,
+    MdlitConfigBuilder, Severity, emit_diagnostic_to_stderr, emit_error_to_stderr, parse_document,
+    plan_all_outputs, validate_document,
 };
 
 #[derive(Parser, Debug)]
@@ -299,10 +299,11 @@ fn write_outputs(
     {
         // Exact filename destination for single output stream
         let out_path = PathBuf::from(output_dest);
-        if let Some(parent) = out_path.parent() {
-            if !parent.as_os_str().is_empty() {
-                let _ = fs::create_dir_all(parent);
-            }
+        if let Some(parent) = out_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            let _ = fs::create_dir_all(parent);
         }
         fs::write(&out_path, &outputs[0].source).map_err(|error| {
             CliError::message(format!(
@@ -334,10 +335,11 @@ fn write_outputs(
             } else {
                 PathBuf::from(&filename)
             };
-            if let Some(p) = out_path.parent() {
-                if !p.as_os_str().is_empty() {
-                    let _ = fs::create_dir_all(p);
-                }
+            if let Some(parent) = out_path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+            {
+                let _ = fs::create_dir_all(parent);
             }
             fs::write(&out_path, &output.source).map_err(|error| {
                 CliError::message(format!(
@@ -380,10 +382,8 @@ fn find_diagnostic_by_name_or_code(query: &str) -> Option<DiagnosticCode> {
     if let Ok(num) = num_str.parse::<usize>() {
         for &code in DiagnosticCode::ALL {
             let code_num_str = code.as_str().strip_prefix("MDLIT").unwrap_or("");
-            if let Ok(code_num) = code_num_str.parse::<usize>() {
-                if code_num == num {
-                    return Some(code);
-                }
+            if code_num_str.parse::<usize>().ok() == Some(num) {
+                return Some(code);
             }
         }
     }

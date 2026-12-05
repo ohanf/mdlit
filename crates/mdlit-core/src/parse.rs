@@ -803,9 +803,10 @@ mod tests {
 
     #[test]
     fn parses_inline_toml_metadata() {
+        // TOML 1.1 permits trailing commas in inline tables.
         let document = parse(
             r#"
-```python { id = "imports", once = true }
+```python { id = "imports", once = true, }
 import math
 ```
 
@@ -893,7 +894,6 @@ def test_add(): pass
                 "```{ id = \"foo\" }\n```\n",
                 "named block declaration requires a language",
             ),
-            ("```python { id = \"foo\", }\n```\n", ""), // trailing comma in inline table is invalid in TOML 0.8
         ] {
             let res = parse_document("test.md", src);
             assert!(res.is_err(), "expected error for: {src}");

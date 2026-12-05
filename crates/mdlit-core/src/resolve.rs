@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::diagnostics::{Diagnostic, DiagnosticCode, LitError, Location, Span};
-use crate::parse::{canonical_language, Block, BlockRole, Document, Reference};
+use crate::parse::{Block, BlockRole, Document, Reference, canonical_language};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidationReport {
@@ -764,10 +764,12 @@ impl<'a> Graph<'a> {
         state.stack.push(group_index);
         let mut output = String::new();
         for (piece_index, physical_index) in self.blocks[group_index].pieces.iter().enumerate() {
-            if piece_index > 0 {
-                if let Some(ref sep) = self.document.blocks[*physical_index].sep {
-                    output.push_str(sep);
-                }
+            if let Some(sep) = self.document.blocks[*physical_index]
+                .sep
+                .as_ref()
+                .filter(|_| piece_index > 0)
+            {
+                output.push_str(sep);
             }
             output.push_str(&self.expand_physical(*physical_index, state)?);
         }
@@ -1205,9 +1207,11 @@ mod tests {
         )
         .expect("valid parse");
         let error = emit_document(&document, "python").unwrap_err();
-        assert!(error.diagnostics()[0]
-            .message
-            .contains("reference chain: main -> helper -> missing"));
+        assert!(
+            error.diagnostics()[0]
+                .message
+                .contains("reference chain: main -> helper -> missing")
+        );
     }
 
     #[test]
