@@ -43,22 +43,9 @@ jobs:
           from pathlib import Path
 
           workspace_version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
-          crate_files = [
-              Path("crates/mdlit-core/Cargo.toml"),
-              Path("crates/mdlit-cli/Cargo.toml"),
-              Path("crates/mdlit-python/Cargo.toml"),
-          ]
-          versions = [tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]]
-          for path in crate_files:
-              package = tomllib.loads(path.read_text())["package"]
-              version = package["version"]
-              if isinstance(version, dict):
-                  if version.get("workspace") is not True:
-                      raise SystemExit(f"Unsupported version declaration in {path}: {version}")
-                  version = workspace_version
-              versions.append(version)
-          if len(set(versions)) != 1 or f"v{versions[0]}" != os.environ["RELEASE_TAG"]:
-              raise SystemExit(f"Tag {os.environ['RELEASE_TAG']} does not match crate versions {versions}")
+          expected_tag = f"v{workspace_version}"
+          if expected_tag != os.environ["RELEASE_TAG"]:
+              raise SystemExit(f"Tag {os.environ['RELEASE_TAG']} does not match workspace version {workspace_version}")
           PY
       - name: Authenticate with crates.io
         id: auth

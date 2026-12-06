@@ -23,6 +23,11 @@ python-example-test:
 lint:
     cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+update-locks:
+    cargo check --workspace --all-features
+    uv lock
+    cd examples/python-package && uv lock
+
 ci: fmt-check check test python-test python-example-test lint
 
 wc *files='wc.c':

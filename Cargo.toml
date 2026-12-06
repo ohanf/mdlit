@@ -8,8 +8,10 @@ members = [
 
 [workspace.package]
 version = "0.1.1"
+authors = ["Ohan Fillbach"]
 edition = "2024"
 license = "MIT"
+readme = "README.md"
 repository = "https://github.com/ohanf/mdlit"
 
 # The profile that 'dist' will build with

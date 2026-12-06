@@ -1,8 +1,10 @@
 [package]
 name = "mdlit-python"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 license.workspace = true
+readme.workspace = true
 description = "Python bindings for mdlit-core"
 repository.workspace = true
 

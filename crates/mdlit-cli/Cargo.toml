@@ -1,8 +1,10 @@
 [package]
 name = "mdlit-cli"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 license.workspace = true
+readme.workspace = true
 description = "Command-line interface for mdlit"
 repository.workspace = true
 
