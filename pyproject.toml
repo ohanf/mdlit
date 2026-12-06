@@ -30,3 +30,4 @@ mdlit = "mdlit.pytest_plugin"
 manifest-path = "crates/mdlit-python/Cargo.toml"
 python-source = "python"
 module-name = "mdlit._native"
+include = ["LICENSE"]
