@@ -5,10 +5,10 @@ fmt-check:
     cargo fmt --all -- --check
 
 check:
-    cargo check --workspace
+    cargo check --workspace --all-features
 
 test:
-    cargo test --workspace
+    cargo test --workspace --all-features
 
 python-sync:
     uv sync --locked
@@ -21,7 +21,7 @@ python-example-test:
     cd examples/python-package && uv run --locked --reinstall-package pytest-mdlit pytest
 
 lint:
-    cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 ci: fmt-check check test python-test python-example-test lint
 

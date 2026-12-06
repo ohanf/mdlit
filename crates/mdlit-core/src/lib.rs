@@ -1,8 +1,12 @@
+#[cfg(feature = "build")]
+pub mod build;
 pub mod config;
 mod diagnostics;
 mod parse;
 mod resolve;
 
+#[cfg(feature = "build")]
+pub use build::{BuildError, register_literate_modules};
 pub use config::{MdlitConfig, MdlitConfigBuilder};
 
 pub use diagnostics::{
