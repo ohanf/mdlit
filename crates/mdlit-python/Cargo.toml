@@ -13,5 +13,5 @@ name = "_native"
 crate-type = ["cdylib"]
 
 [dependencies]
-mdlit-core = { path = "../mdlit-core", version = "0.1.0" }
+mdlit-core = { workspace = true }
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"] }
