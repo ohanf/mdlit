@@ -6,7 +6,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::{LitError, parse_document, plan_all_outputs};
+use crate::diagnostics::{DiagnosticCode, LitError, Severity};
+use crate::{emit_document, parse_document};
 
 const GENERATED_MODULES_FILE: &str = "mdlit_modules.rs";
 
@@ -98,9 +99,14 @@ impl Error for BuildError {
 /// ```
 ///
 /// The generated modules are nested under `literate` in this example. Each document
-/// is resolved independently, so references cannot cross Markdown files. It emits
-/// `cargo:rerun-if-changed` for `src_dir` and reports Markdown warnings through
-/// Cargo's build-script warning channel.
+/// is resolved independently as Rust, regardless of `mdlit.language`; references
+/// cannot cross Markdown files. `mdlit.output` is ignored because this helper writes
+/// modules into Cargo's `OUT_DIR`. `mdlit.deny_warnings` turns document and Rust
+/// resolution warnings into build errors. `mdlit.diagnostic_spans` does not affect
+/// Cargo warning formatting, which is always concise. The `frontmatter` feature
+/// is enabled by default, but `build` does not enable it when default features
+/// are disabled. The helper emits `cargo:rerun-if-changed` for `src_dir` and
+/// reports Markdown warnings through Cargo's build-script warning channel.
 pub fn register_literate_modules(src_dir: impl AsRef<Path>) -> Result<(), BuildError> {
     let manifest_dir = env::var_os("CARGO_MANIFEST_DIR")
         .map(PathBuf::from)
@@ -157,21 +163,39 @@ fn generate_literate_modules(src_dir: &Path, out_dir: &Path) -> Result<PathBuf, 
                     source,
                 }
             })?;
-        for warning in &document.warnings {
-            emit_build_warning(warning.format_with_options(false));
-        }
-
-        let outputs = plan_all_outputs(&document).map_err(|source| BuildError::Parse {
-            path: path.clone(),
-            source,
+        let resolution = emit_document(&document, "rust").map_err(|source| {
+            for warning in &document.warnings {
+                emit_build_warning(warning.format_with_options(false));
+            }
+            if source
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.code == DiagnosticCode::NoOutput)
+            {
+                BuildError::NoRustOutput { path: path.clone() }
+            } else {
+                BuildError::Parse {
+                    path: path.clone(),
+                    source,
+                }
+            }
         })?;
-        let mut rust_outputs = outputs
-            .into_iter()
-            .filter(|output| output.language == "rust");
-        let Some(output) = rust_outputs.next() else {
-            return Err(BuildError::NoRustOutput { path });
-        };
-        for warning in &output.warnings {
+        if document.config.should_deny_warnings() && !resolution.warnings.is_empty() {
+            let diagnostics = resolution
+                .warnings
+                .into_iter()
+                .map(|mut diagnostic| {
+                    diagnostic.severity = Severity::Error;
+                    diagnostic.message = format!("warning denied: {}", diagnostic.message);
+                    diagnostic
+                })
+                .collect();
+            return Err(BuildError::Parse {
+                path: path.clone(),
+                source: LitError::new(diagnostics),
+            });
+        }
+        for warning in &resolution.warnings {
             emit_build_warning(warning.format_with_options(false));
         }
 
@@ -179,7 +203,7 @@ fn generate_literate_modules(src_dir: &Path, out_dir: &Path) -> Result<PathBuf, 
         for component in &module_path {
             node = node.children.entry(component.clone()).or_default();
         }
-        node.source = Some(output.source);
+        node.source = Some(resolution.source);
         node.private = module_path
             .last()
             .is_some_and(|component| component.starts_with('_'));
@@ -396,6 +420,41 @@ mod tests {
         assert!(code.contains("pub fn guide() {}"));
         assert!(code.contains("pub mod intro {"));
         assert!(code.contains("pub fn intro() {}"));
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn resolves_rust_independently_of_frontmatter_language_and_other_outputs() {
+        let root = temp_dir();
+        let source = root.join("docs");
+        let body = "```rust $[*]\npub fn okay() {}\n```\n```python $[one]\nvalue = 1\n```\n```python $[*]\n@{one}\n@{one}\n```\n";
+        for frontmatter in ["", "---\nmdlit:\n  language: python\n---\n"] {
+            write_document(&source, "guide.md", &format!("{frontmatter}{body}"));
+            let generated = generate_literate_modules(&source, &root.join("out")).unwrap();
+            let code = fs::read_to_string(generated).unwrap();
+            assert!(code.contains("pub fn okay() {}"));
+        }
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(feature = "frontmatter")]
+    #[test]
+    fn denies_document_and_rust_resolution_warnings() {
+        let root = temp_dir();
+        let source = root.join("docs");
+        write_document(
+            &source,
+            "guide.md",
+            "---\nmdlit:\n  deny_warnings: true\n  custom_option: yes\n---\n```rust $[*]\npub fn okay() {}\n```\n```rust $unused\nfn unused() {}\n```\n",
+        );
+
+        let error = generate_literate_modules(&source, &root.join("out")).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("warning denied:"));
+        assert!(message.contains("unknown field `custom_option`"));
+        assert!(message.contains("unreachable"));
 
         fs::remove_dir_all(root).unwrap();
     }
