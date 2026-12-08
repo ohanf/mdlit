@@ -15,6 +15,25 @@ pub struct MdlitConfig {
     deny_warnings: Option<bool>,
     diagnostic_spans: Option<bool>,
     extensions: BTreeMap<String, String>,
+    #[cfg_attr(
+        feature = "frontmatter",
+        serde(skip_serializing_if = "RustConfig::is_empty")
+    )]
+    rust: RustConfig,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "frontmatter", derive(serde::Serialize, serde::Deserialize))]
+struct RustConfig {
+    module_name: Option<String>,
+    visibility: Option<String>,
+}
+
+#[cfg(feature = "frontmatter")]
+impl RustConfig {
+    fn is_empty(&self) -> bool {
+        self.module_name.is_none() && self.visibility.is_none()
+    }
 }
 
 impl MdlitConfig {
@@ -53,6 +72,16 @@ impl MdlitConfig {
         self.diagnostic_spans.unwrap_or(true)
     }
 
+    /// Rust build-helper leaf module name override.
+    pub fn rust_module_name(&self) -> Option<&str> {
+        self.rust.module_name.as_deref()
+    }
+
+    /// Rust build-helper module visibility override.
+    pub fn rust_visibility(&self) -> Option<&str> {
+        self.rust.visibility.as_deref()
+    }
+
     /// Custom language tag to file extension mappings.
     pub fn extensions(&self) -> &BTreeMap<String, String> {
         &self.extensions
@@ -84,6 +113,12 @@ impl MdlitConfig {
             self.diagnostic_spans = other.diagnostic_spans;
         }
         self.extensions.extend(other.extensions);
+        if other.rust.module_name.is_some() {
+            self.rust.module_name = other.rust.module_name;
+        }
+        if other.rust.visibility.is_some() {
+            self.rust.visibility = other.rust.visibility;
+        }
     }
 
     /// Merge another configuration onto `self` and return the updated struct.
@@ -126,6 +161,18 @@ impl MdlitConfigBuilder {
     /// Set whether diagnostic excerpts and caret spans should be displayed.
     pub fn diagnostic_spans(mut self, spans: bool) -> Self {
         self.config.diagnostic_spans = Some(spans);
+        self
+    }
+
+    /// Set the Rust build-helper leaf module name override.
+    pub fn rust_module_name(mut self, name: impl Into<String>) -> Self {
+        self.config.rust.module_name = Some(name.into());
+        self
+    }
+
+    /// Set the Rust build-helper module visibility override.
+    pub fn rust_visibility(mut self, visibility: impl Into<String>) -> Self {
+        self.config.rust.visibility = Some(visibility.into());
         self
     }
 
@@ -274,6 +321,53 @@ pub fn parse_frontmatter(
                     )),
                 }
             }
+            "rust" => match v.as_mapping() {
+                Some(rust_map) => {
+                    for (rust_key, rust_value) in rust_map {
+                        let Some(rust_key) = rust_key.as_str() else {
+                            warnings.push(Diagnostic::warning(
+                                DiagnosticCode::MalformedFrontmatter,
+                                "keys in `rust` frontmatter mapping must be strings",
+                                path,
+                                span,
+                            ));
+                            continue;
+                        };
+                        match rust_key {
+                            "module_name" => match rust_value.as_str() {
+                                Some(name) => builder = builder.rust_module_name(name),
+                                None => warnings.push(Diagnostic::warning(
+                                    DiagnosticCode::MalformedFrontmatter,
+                                    "field `module_name` in `mdlit.rust` frontmatter must be a string",
+                                    path,
+                                    span,
+                                )),
+                            },
+                            "visibility" => match rust_value.as_str() {
+                                Some(visibility) => builder = builder.rust_visibility(visibility),
+                                None => warnings.push(Diagnostic::warning(
+                                    DiagnosticCode::MalformedFrontmatter,
+                                    "field `visibility` in `mdlit.rust` frontmatter must be a string",
+                                    path,
+                                    span,
+                                )),
+                            },
+                            unknown => warnings.push(Diagnostic::warning(
+                                DiagnosticCode::UnknownFrontmatterField,
+                                format!("unknown field `{unknown}` in frontmatter `mdlit.rust` configuration"),
+                                path,
+                                span,
+                            )),
+                        }
+                    }
+                }
+                None => warnings.push(Diagnostic::warning(
+                    DiagnosticCode::MalformedFrontmatter,
+                    "field `rust` in `mdlit` frontmatter must be a mapping",
+                    path,
+                    span,
+                )),
+            },
             "extensions" => match v.as_mapping() {
                 Some(ext_map) => {
                     for (ext_k, ext_v) in ext_map {
@@ -361,6 +455,65 @@ mdlit:
         {
             assert_eq!(config, MdlitConfig::default());
         }
+    }
+
+    #[test]
+    fn parses_rust_build_helper_frontmatter_options() {
+        let yaml =
+            "mdlit:\n  rust:\n    module_name: renamed\n    visibility: pub(in crate::api)\n";
+        let mut warnings = Vec::new();
+        let config = parse_frontmatter("test.md", yaml, Span::new(0, 0, 1, 1), &mut warnings);
+        #[cfg(feature = "frontmatter")]
+        {
+            assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+            assert_eq!(config.rust_module_name(), Some("renamed"));
+            assert_eq!(config.rust_visibility(), Some("pub(in crate::api)"));
+        }
+        #[cfg(not(feature = "frontmatter"))]
+        assert_eq!(config, MdlitConfig::default());
+    }
+
+    #[cfg(feature = "frontmatter")]
+    #[test]
+    fn serde_uses_the_same_rust_mapping_as_frontmatter() {
+        let yaml = "rust:\n  module_name: renamed\n  visibility: pub(crate)\n";
+        let config: MdlitConfig = yaml_serde::from_str(yaml).unwrap();
+        assert_eq!(config.rust_module_name(), Some("renamed"));
+        assert_eq!(config.rust_visibility(), Some("pub(crate)"));
+
+        let serialized = yaml_serde::to_value(&config).unwrap();
+        assert_eq!(serialized["rust"]["module_name"].as_str(), Some("renamed"));
+        assert_eq!(
+            serialized["rust"]["visibility"].as_str(),
+            Some("pub(crate)")
+        );
+        let default = yaml_serde::to_value(MdlitConfig::default()).unwrap();
+        assert!(default.get("rust").is_none());
+    }
+
+    #[cfg(feature = "frontmatter")]
+    #[test]
+    fn malformed_and_unknown_rust_frontmatter_fields_warn() {
+        let yaml = "mdlit:\n  rust: 3\n";
+        let mut warnings = Vec::new();
+        parse_frontmatter("test.md", yaml, Span::new(0, 0, 1, 1), &mut warnings);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message.contains("must be a mapping"));
+
+        let yaml = "mdlit:\n  rust:\n    visibility: false\n    typo: x\n";
+        warnings.clear();
+        parse_frontmatter("test.md", yaml, Span::new(0, 0, 1, 1), &mut warnings);
+        assert_eq!(warnings.len(), 2);
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.message.contains("must be a string"))
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.code == DiagnosticCode::UnknownFrontmatterField)
+        );
     }
 
     #[test]

@@ -70,10 +70,12 @@ impl Error for BuildError {
 /// Discover Markdown files and generate a Rust module tree in Cargo's `OUT_DIR`.
 ///
 /// Paths are relative to `CARGO_MANIFEST_DIR` unless absolute. Every `.md` file must
-/// contain Rust output. Directory names and file stems are emitted as nested module
-/// names without validation; the downstream compiler reports invalid names. File stems beginning
-/// with `_` generate private modules; directory modules and other file modules are
-/// public. The generated file is `mdlit_modules.rs`. Add the build dependency with
+/// contain Rust output. Module names default to directory names and file stems.
+/// `mdlit.rust.module_name` overrides a document's leaf name, and
+/// `mdlit.rust.visibility` overrides its visibility (`private` emits no modifier).
+/// By default, document modules with effective names starting with `_` are private;
+/// all other modules are public. Rust validates names, collisions, and visibility.
+/// The generated file is `mdlit_modules.rs`. Add the build dependency with
 /// the `build` feature:
 ///
 /// ```toml
@@ -135,8 +137,7 @@ pub fn register_literate_modules(src_dir: impl AsRef<Path>) -> Result<(), BuildE
 
 #[derive(Default)]
 struct ModuleNode {
-    source: Option<String>,
-    private: bool,
+    sources: Vec<(String, String)>,
     children: BTreeMap<String, ModuleNode>,
 }
 
@@ -150,7 +151,7 @@ fn generate_literate_modules(src_dir: &Path, out_dir: &Path) -> Result<PathBuf, 
         let relative = path
             .strip_prefix(src_dir)
             .expect("discovered under source root");
-        let module_path = module_path(relative);
+        let mut module_path = module_path(relative);
         let source = fs::read_to_string(&path).map_err(|source| BuildError::Io {
             operation: "read Markdown file",
             path: path.clone(),
@@ -163,6 +164,20 @@ fn generate_literate_modules(src_dir: &Path, out_dir: &Path) -> Result<PathBuf, 
                     source,
                 }
             })?;
+        if let Some(name) = document.config.rust_module_name() {
+            *module_path.last_mut().expect("module path has a leaf") = name.to_owned();
+        }
+        let visibility = document
+            .config
+            .rust_visibility()
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                if module_path.last().is_some_and(|name| name.starts_with('_')) {
+                    "private".to_owned()
+                } else {
+                    "pub".to_owned()
+                }
+            });
         let resolution = emit_document(&document, "rust").map_err(|source| {
             for warning in &document.warnings {
                 emit_build_warning(warning.format_with_options(false));
@@ -203,10 +218,7 @@ fn generate_literate_modules(src_dir: &Path, out_dir: &Path) -> Result<PathBuf, 
         for component in &module_path {
             node = node.children.entry(component.clone()).or_default();
         }
-        node.source = Some(resolution.source);
-        node.private = module_path
-            .last()
-            .is_some_and(|component| component.starts_with('_'));
+        node.sources.push((visibility, resolution.source));
     }
 
     fs::create_dir_all(out_dir).map_err(|source| BuildError::Io {
@@ -286,16 +298,26 @@ fn module_path(relative: &Path) -> Vec<String> {
 fn render_modules(node: &ModuleNode, generated: &mut String) {
     for (name, child) in &node.children {
         use fmt::Write as _;
-        let visibility = if child.private { "" } else { "pub " };
-        writeln!(generated, "{visibility}mod {name} {{").expect("writing to a String cannot fail");
-        if let Some(source) = &child.source {
-            generated.push_str(source);
-            if !source.ends_with('\n') {
-                generated.push('\n');
+        let declarations = child.sources.len().max(1);
+        for index in 0..declarations {
+            let declaration = child.sources.get(index);
+            let visibility = declaration.map_or("pub", |(visibility, _)| visibility.as_str());
+            if !visibility.is_empty() && visibility != "private" {
+                write!(generated, "{visibility} ").expect("writing to a String cannot fail");
             }
+            writeln!(generated, "mod {name} {{").expect("writing to a String cannot fail");
+            if let Some((_, source)) = declaration {
+                generated.push_str(source);
+                if !source.ends_with('\n') {
+                    generated.push('\n');
+                }
+            }
+            // Keep descendants in one declaration even when duplicate documents are emitted.
+            if index + 1 == declarations {
+                render_modules(child, generated);
+            }
+            generated.push_str("}\n");
         }
-        render_modules(child, generated);
-        generated.push_str("}\n");
     }
 }
 
@@ -342,6 +364,56 @@ mod tests {
         assert!(code.contains("pub mod add"));
         assert!(code.contains("pub fn add() -> i32 { 1 + 2 }"));
 
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(feature = "frontmatter")]
+    #[test]
+    fn frontmatter_overrides_leaf_name_and_visibility() {
+        let root = temp_dir();
+        let source = root.join("docs");
+        for (file, options) in [
+            (
+                "parent/_original.md",
+                "    module_name: chosen-name\n    visibility: pub(crate)\n",
+            ),
+            ("default.md", "    module_name: _renamed\n"),
+            ("hidden.md", "    visibility: private\n"),
+        ] {
+            write_document(
+                &source,
+                file,
+                &format!(
+                    "---\nmdlit:\n  rust:\n{options}---\n```rust $[*]\npub fn f() {{}}\n```\n"
+                ),
+            );
+        }
+        let generated = generate_literate_modules(&source, &root.join("out")).unwrap();
+        let code = fs::read_to_string(generated).unwrap();
+        assert!(code.contains("pub mod parent {\npub(crate) mod chosen-name {"));
+        assert!(code.contains("\nmod _renamed {"));
+        assert!(code.contains("\nmod hidden {"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(feature = "frontmatter")]
+    #[test]
+    fn duplicate_overridden_leaf_names_emit_duplicate_declarations_in_order() {
+        let root = temp_dir();
+        let source = root.join("docs");
+        for (file, function) in [("a.md", "first"), ("b.md", "second")] {
+            write_document(
+                &source,
+                file,
+                &format!(
+                    "---\nmdlit:\n  rust:\n    module_name: same\n---\n```rust $[*]\npub fn {function}() {{}}\n```\n"
+                ),
+            );
+        }
+        let generated = generate_literate_modules(&source, &root.join("out")).unwrap();
+        let code = fs::read_to_string(generated).unwrap();
+        assert_eq!(code.matches("pub mod same {").count(), 2);
+        assert!(code.find("fn first").unwrap() < code.find("fn second").unwrap());
         fs::remove_dir_all(root).unwrap();
     }
 

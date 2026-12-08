@@ -1,8 +1,7 @@
 # MDLIT105: Unknown Frontmatter Field [warning]
 
 ## Rationale
-The `mdlit` configuration block in YAML frontmatter supports specific options: `output`, `language`, `deny_warnings`, `diagnostic_spans`, and `extensions`.
-When an unrecognized field is included in the `mdlit` mapping, mdlit emits a warning to alert you to possible typos.
+The `mdlit` configuration block in YAML frontmatter supports `output`, `language`, `deny_warnings`, `diagnostic_spans`, `extensions`, and `rust`. The `rust` mapping supports `module_name` and `visibility` for the Rust build helper. Unrecognized fields in `mdlit` or `mdlit.rust` trigger this warning.
 External top-level keys outside the `mdlit` block (such as `title` or `author`) are standard document metadata and are ignored without warnings.
 
 ## Erroneous Markdown Example
